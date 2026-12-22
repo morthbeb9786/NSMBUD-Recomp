@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+// AMD FidelityFX Super Resolution 1.0, EASU (upscale) pass.  32-bit float path from AMD's own sample (MIT licence, see licenses/).
+layout(push_constant) uniform PC { uvec4 Const0; uvec4 Const1; uvec4 Const2; uvec4 Const3; uvec4 Sample; };
+#define A_GPU 1
+#define A_GLSL 1
+#include "ffx_a.h"
+layout(set=0,binding=0) uniform texture2D InputTexture;
+layout(set=0,binding=1) uniform sampler InputSampler;
+layout(set=0,binding=2,rgba8) uniform writeonly image2D OutputTexture;
+#define FSR_EASU_F 1
+AF4 FsrEasuRF(AF2 p) { return textureGather(sampler2D(InputTexture,InputSampler), p, 0); }
+AF4 FsrEasuGF(AF2 p) { return textureGather(sampler2D(InputTexture,InputSampler), p, 1); }
+AF4 FsrEasuBF(AF2 p) { return textureGather(sampler2D(InputTexture,InputSampler), p, 2); }
+#include "ffx_fsr1.h"
+void CurrFilter(AU2 pos) {
+    if (pos.x >= Sample.x || pos.y >= Sample.y) return;
+    AF3 c;
+    FsrEasuF(c, pos, Const0, Const1, Const2, Const3);
+    imageStore(OutputTexture, ASU2(pos), AF4(c, 1));
+}
+layout(local_size_x=64) in;
+void main() {
+    AU2 gxy = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);
+    CurrFilter(gxy); gxy.x += 8u;
+    CurrFilter(gxy); gxy.y += 8u;
+    CurrFilter(gxy); gxy.x -= 8u;
+    CurrFilter(gxy);
+}

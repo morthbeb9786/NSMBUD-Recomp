@@ -1,0 +1,62 @@
+NSMBUD - PC INSTALL
+===========================================
+
+This installer builds the game for your PC from YOUR OWN copy of the game.
+Nothing is downloaded and nothing leaves your computer. No game files are included here.
+
+WHAT YOU NEED
+  - Windows 10 or 11, 64-bit
+  - A graphics card (or integrated graphics) whose driver supports Vulkan 1.3. Keep your graphics driver up to date.
+    (Recent NVIDIA, AMD and Intel graphics do. Very old ones do not.)
+  - 8 GB of memory (16 GB is better) and about 8 GB of free disk space while installing
+  - Your game file: the supported game (title ID 0100EA80032EA000, base game version 1.0.0), as a .xci file made from a cartridge you own
+  - Your keys file: prod.keys, from your own console
+
+HOW TO INSTALL
+  1. Unzip this whole folder somewhere (for example into D:\NSMBUD).
+  2. Double-click "NSMBUD Launcher".
+  3. Choose your game file (.xci) and your prod.keys. The launcher looks for prod.keys by itself.
+  4. Choose where to install. The default is the folder you unzipped INTO (the one holding the unzipped download).
+     One folder, NSMBUD, is made there (next to the unzipped download, not inside it). If you unzipped into a folder that holds nothing else, it is made one level higher, so that folder can be removed too. Everything is in it:
+       bin, logs        the game itself
+       save             your saved games
+       system_mii       the Mii data the game keeps
+       tools            the build tools that came in the download
+  5. Press Install and read the message. It takes from about ten minutes to half an hour:
+     the game is built for your PC during this step. Please leave the window open.
+  6. When it is done: a shortcut appears on your desktop, a "Play NSMBUD" program is put inside NSMBUD
+     (hold Shift when you open it to get the setup window instead), the unzipped download folder is removed because it is no longer
+     needed, and the launcher closes by itself.
+  Use the desktop shortcut to play.
+
+CONTROLS
+  Keyboard and controllers work. Xbox-type pads, PlayStation DualShock 4 / PS4 pads, DualSense (PS5) pads and the
+  Nintendo Switch Pro Controller are supported (plug in by USB or connect by Bluetooth before starting the game).
+  The buttons are matched by position, so a Switch Pro Controller works exactly like the real thing.
+  (The older PS3 DualShock 3 is not supported on Windows without extra driver software.) You can resize the window or press F11 for fullscreen:
+  the picture keeps its 16:9 shape with black bars on other screen shapes.
+  F11 = fullscreen, F12 = save a picture (you hear a camera click)
+  (pictures go in the "screenshots" folder), F10 = exit straight away.
+  Esc = pause: it presses the game's + button (so the game pauses itself) and opens a menu: volume, return to the game, OPTIONS, restart or exit.
+  (Restart goes back to your last save. Your settings are remembered.)
+  ON A PAD: press the - button (Back / Select / Share) to open the menu. D-pad or left stick moves, A or B picks, X or Y goes back.
+  OPTIONS: fullscreen on/off and the resolution (every resolution your monitor supports). Changes happen straight away.
+  When the window is bigger than the game's own picture, AMD FSR 1.0 scales it up so it stays sharp instead of blurry (it is on automatically).
+  Your choices are saved in options.ini next to the game (in the bin folder); delete that file to go back to the defaults.
+  F6 = if something looks wrong, press F6 at that moment (it saves what the game was drawing), then press Esc and choose Exit game.
+       Then double-click Collect-Report.bat in the NSMBUD folder: it makes one zip on your Desktop to send to the developer.
+
+IF SOMETHING GOES WRONG
+  The window stays open and says which step failed. The messages are also saved in
+  logs\install.log inside the NSMBUD folder - send that file if you ask for help.
+  When you play, the game writes logs\run-latest.log in the same folder.
+
+REMOVING IT
+  Delete the NSMBUD folder and the desktop shortcut. Nothing else is installed on your PC.
+  To install again, unzip a new download and run the launcher: it finds the existing NSMBUD next to it, and your save stays.
+  To start over completely, keep a copy of NSMBUD\save first, then delete NSMBUD.
+
+YOUR FILES
+  Your game file and prod.keys are only read, never copied or changed.
+  The program does not contain the game: it is built from your copy on your own PC.
+  Keep the installed folder to yourself: it holds files made from the game.

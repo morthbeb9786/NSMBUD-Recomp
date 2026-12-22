@@ -1,0 +1,8 @@
+Shader sources for the picture scaler.  Only needed if you change a shader; the player's build uses runtime/upscale_spv.h.
+
+  glslangValidator -V --target-env vulkan1.1 -I. fsr_easu.comp -o fsr_easu.spv
+  glslangValidator -V --target-env vulkan1.1 -I. fsr_rcas.comp -o fsr_rcas.spv
+  glslangValidator -V --target-env vulkan1.1 -I. sharp.comp    -o sharp.spv
+
+then turn each .spv into a uint32_t array in runtime/upscale_spv.h (names spv_fsr_easu, spv_fsr_rcas, spv_sharp).
+ffx_a.h and ffx_fsr1.h are AMD FidelityFX Super Resolution 1.0 (MIT licence, licenses/FidelityFX-FSR-LICENSE.txt).

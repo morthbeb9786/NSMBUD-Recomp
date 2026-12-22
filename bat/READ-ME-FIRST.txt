@@ -1,0 +1,5 @@
+These are the project scripts, changed so they work from this "bat" folder (and still work from the project root).
+Put the whole bat folder inside the m6 project folder, next to runtime, src, out, launcher.
+Run them from the x64 Native Tools prompt, for example:   bat\Build-Game.bat
+Then run bat\Clean-M6.bat once; its last question removes the old copies of these scripts from the project root.
+trace_entries.py stays in the project root (Instrument.bat looks for it there).

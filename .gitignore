@@ -1,0 +1,37 @@
+# Game data and keys: never commit these
+*.xci
+*.nsp
+*.nca
+*.nso
+*.keys
+prod.keys
+title.keys
+GAME/
+ghidra/
+
+# Anything derived from the game
+out/
+work/
+analysis/
+build/
+logs/
+screenshots/
+save/
+system_mii/
+NSMBUD/
+
+# Build output and release downloads
+target/
+target-release/
+release/
+toolchain/
+*.zip
+*.whl
+*.o
+*.obj
+*.pdb
+*.exe
+*.dll
+*.res
+launcher.ini
+options.ini

@@ -1,0 +1,17 @@
+[package]
+name = "nsmbud-recomp"
+version = "0.1.0"
+edition = "2021"
+description = "Static recompilation tooling for a 32-bit ARM console executable"
+
+[dependencies]
+anyhow = "1"
+capstone = { version = "0.14", default-features = false, features = ["std", "full", "arch_arm"] }
+csv = "1"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 1
+lto = "off"
+codegen-units = 16
+debug = false

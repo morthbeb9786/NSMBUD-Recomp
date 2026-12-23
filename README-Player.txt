@@ -40,7 +40,7 @@ CONTROLS
   Esc = pause: it presses the game's + button (so the game pauses itself) and opens a menu: volume, return to the game, OPTIONS, restart or exit.
   (Restart goes back to your last save. Your settings are remembered.)
   ON A PAD: press the - button (Back / Select / Share) to open the menu. D-pad or left stick moves, A or B picks, X or Y goes back.
-  OPTIONS: fullscreen on/off and the resolution (every resolution your monitor supports). Changes happen straight away.
+  OPTIONS: fullscreen on/off, the resolution (every resolution your monitor supports) and anti-aliasing on/off (smooths jagged edges; on is normal). Changes happen straight away and are remembered in options.ini.
   When the window is bigger than the game's own picture, AMD FSR 1.0 scales it up so it stays sharp instead of blurry (it is on automatically).
   Your choices are saved in options.ini next to the game (in the bin folder); delete that file to go back to the defaults.
   F6 = if something looks wrong, press F6 at that moment (it saves what the game was drawing), then press Esc and choose Exit game.

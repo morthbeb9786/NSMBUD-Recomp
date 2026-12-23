@@ -9,15 +9,16 @@
 #include <cmath>
 
 namespace {
+std::atomic<bool> g_aa{true};              // patch 292: edge anti-aliasing (aa.comp), on by default; options.ini "aa=" and the Options screen change it
 std::atomic<int> g_mode{SCALER_FSR1};      // patch 284: AMD FSR 1.0 is the normal picture; options.ini can change it
 
 struct Tgt { VkImage img = nullptr; VkImageView view = nullptr; VkDeviceMemory mem = nullptr; uint32_t w = 0, h = 0; };
 struct State {
     bool tried = false, ok = false;
     VkDescriptorSetLayout dsl = nullptr; VkPipelineLayout pl = nullptr; VkSampler samp = nullptr; VkDescriptorPool pool = nullptr;
-    VkPipeline pEasu = nullptr, pRcas = nullptr, pSharp = nullptr;
-    VkDescriptorSet sets[GFX_FRAMES][2] = {};
-    Tgt a, b;
+    VkPipeline pEasu = nullptr, pRcas = nullptr, pSharp = nullptr, pAA = nullptr;
+    VkDescriptorSet sets[GFX_FRAMES][3] = {};
+    Tgt a, b, c;                       // a, b: the scaled picture (window size).  c: the anti-aliased game picture (game size)
 };
 State S;
 
@@ -62,19 +63,20 @@ bool init_once() {
     si.magFilter = si.minFilter = VK_FILTER_LINEAR; si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; si.maxLod = 0.25f;
     if (vkCreateSampler(dev, &si, nullptr, &S.samp) != VK_SUCCESS) return false;
-    VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, GFX_FRAMES * 2}, {VK_DESCRIPTOR_TYPE_SAMPLER, GFX_FRAMES * 2}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, GFX_FRAMES * 2}};
-    VkDescriptorPoolCreateInfo dp = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp.maxSets = GFX_FRAMES * 2; dp.poolSizeCount = 3; dp.pPoolSizes = ps;
+    VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, GFX_FRAMES * 3}, {VK_DESCRIPTOR_TYPE_SAMPLER, GFX_FRAMES * 3}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, GFX_FRAMES * 3}};
+    VkDescriptorPoolCreateInfo dp = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp.maxSets = GFX_FRAMES * 3; dp.poolSizeCount = 3; dp.pPoolSizes = ps;
     if (vkCreateDescriptorPool(dev, &dp, nullptr, &S.pool) != VK_SUCCESS) return false;
-    VkDescriptorSetLayout lay[GFX_FRAMES * 2]; for (auto& l : lay) l = S.dsl;
-    VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = S.pool; ai.descriptorSetCount = GFX_FRAMES * 2; ai.pSetLayouts = lay;
-    VkDescriptorSet all[GFX_FRAMES * 2];
+    VkDescriptorSetLayout lay[GFX_FRAMES * 3]; for (auto& l : lay) l = S.dsl;
+    VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = S.pool; ai.descriptorSetCount = GFX_FRAMES * 3; ai.pSetLayouts = lay;
+    VkDescriptorSet all[GFX_FRAMES * 3];
     if (vkAllocateDescriptorSets(dev, &ai, all) != VK_SUCCESS) return false;
-    for (uint32_t f = 0; f < GFX_FRAMES; f++) { S.sets[f][0] = all[f * 2]; S.sets[f][1] = all[f * 2 + 1]; }
+    for (uint32_t f = 0; f < GFX_FRAMES; f++) { S.sets[f][0] = all[f * 3]; S.sets[f][1] = all[f * 3 + 1]; S.sets[f][2] = all[f * 3 + 2]; }
     if (!make_pipeline(dev, spv_fsr_easu, sizeof spv_fsr_easu / 4, &S.pEasu)) return false;
     if (!make_pipeline(dev, spv_fsr_rcas, sizeof spv_fsr_rcas / 4, &S.pRcas)) return false;
     if (!make_pipeline(dev, spv_sharp, sizeof spv_sharp / 4, &S.pSharp)) return false;
+    if (!make_pipeline(dev, spv_aa, sizeof spv_aa / 4, &S.pAA)) { S.pAA = nullptr; host_log("upscale: the edge anti-aliasing shader could not be made; the picture is shown without it"); }
     S.ok = true;
-    host_log("upscale: scalers ready (Sharp, AMD FSR 1.0)");
+    host_log("upscale: scalers ready (Sharp, AMD FSR 1.0%s)", S.pAA ? ", edge anti-aliasing" : "");
     return true;
 }
 
@@ -113,6 +115,14 @@ bool ensure_targets(uint32_t w, uint32_t h) {
     return true;
 }
 
+bool ensure_aa_target(uint32_t w, uint32_t h) {
+    if (S.c.img && S.c.w == w && S.c.h == h) return true;
+    if (S.c.img) vkDeviceWaitIdle(gfx_core()->dev);      // the game picture changed size: nothing is using the old one any more after this
+    free_tgt(S.c);
+    if (!make_tgt(S.c, w, h)) { free_tgt(S.c); return false; }
+    return true;
+}
+
 void write_set(VkDescriptorSet set, VkImageView in, VkImageView out) {
     VkDescriptorImageInfo ii[3] = {};
     ii[0].imageView = in; ii[0].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -141,22 +151,47 @@ void upscale_set_mode(int m) { if (m < 0 || m >= SCALER_COUNT) m = SCALER_STANDA
 const char* upscale_name(int m) {
     switch (m) { case SCALER_SHARP: return "SHARP"; case SCALER_FSR1: return "AMD FSR 1.0"; default: return "STANDARD"; }
 }
+bool upscale_aa() { return g_aa.load(); }
+void upscale_set_aa(bool on) { g_aa = on; }
 bool upscale_will_run(uint32_t outW, uint32_t outH, uint32_t srcW, uint32_t srcH) {
-    if (g_mode.load() == SCALER_STANDARD) return false;
+    const bool aa = g_aa.load();
+    if (g_mode.load() == SCALER_STANDARD && !aa) return false;
     if (S.tried && !S.ok) return false;
+    if (aa) return true;                      // the anti-aliasing runs on the game picture whatever the window size is
     return outW > srcW || outH > srcH;       // nothing to gain when the window picture is not bigger
 }
 
 bool upscale_record(void* cbp, void* srcViewp, uint32_t texW, uint32_t texH, int32_t cx, int32_t cy, uint32_t cw, uint32_t ch,
                     void* dstImage, int32_t x, int32_t y, uint32_t w, uint32_t h, bool flipY) {
     const int mode = g_mode.load();
-    if (mode == SCALER_STANDARD || !init_once() || !ensure_targets(w, h)) return false;
+    const bool wantAA = g_aa.load();
+    if ((mode == SCALER_STANDARD && !wantAA) || !init_once()) return false;
+    const bool scaleUp = mode != SCALER_STANDARD && (w > cw || h > ch);     // the scalers only ever enlarge
+    const bool aaOK = wantAA && S.pAA && ensure_aa_target(cw, ch);
+    if (!scaleUp && !aaOK) return false;
+    if (scaleUp && !ensure_targets(w, h)) return false;
     VkCommandBuffer cb = (VkCommandBuffer)cbp; VkImageView src = (VkImageView)srcViewp;
     const uint32_t f = gfx_frame_index();
     const VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     uint32_t pc[20] = {};
-    VkImage result = nullptr;
-    if (mode == SCALER_SHARP) {
+    VkImage result = nullptr; uint32_t rw = w, rh = h;
+    if (aaOK) {
+        // pass 0: edge anti-aliasing, game picture (the part of it that is shown) -> c, at the game's own size
+        pc[0] = (uint32_t)cx; pc[1] = (uint32_t)cy; pc[2] = cw; pc[3] = ch; pc[4] = f2u(1.0f / (float)texW); pc[5] = f2u(1.0f / (float)texH);
+        write_set(S.sets[f][2], src, S.c.view);
+        bar(cb, S.c.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, S.pAA);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, S.pl, 0, 1, &S.sets[f][2], 0, nullptr);
+        vkCmdPushConstants(cb, S.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 80, pc);
+        vkCmdDispatch(cb, (cw + 7) / 8, (ch + 7) / 8, 1);
+        if (scaleUp) bar(cb, S.c.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, CS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        else bar(cb, S.c.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        src = S.c.view; texW = cw; texH = ch; cx = cy = 0;      // from here on the picture is the smoothed copy: it starts at (0,0) and is exactly the shown part
+        memset(pc, 0, sizeof pc);
+    }
+    if (!scaleUp) {
+        result = S.c.img; rw = cw; rh = ch;                       // anti-aliasing only: the window is not bigger than the game picture
+    } else if (mode == SCALER_SHARP) {
         pc[0] = f2u((float)cw / (float)w); pc[1] = f2u((float)ch / (float)h); pc[2] = f2u((float)cx); pc[3] = f2u((float)cy);
         pc[4] = f2u(1.0f / (float)texW); pc[5] = f2u(1.0f / (float)texH); pc[6] = w; pc[7] = h;
         write_set(S.sets[f][0], src, S.a.view);
@@ -191,12 +226,13 @@ bool upscale_record(void* cbp, void* srcViewp, uint32_t texW, uint32_t texH, int
         bar(cb, S.b.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
         result = S.b.img;
     }
-    // the result goes into the window image, same size, no scaling (the blit also swaps the colour order for the window's format)
+    // the result goes into the window image (the blit also swaps the colour order for the window's format).  Same size: no scaling.
+    // With anti-aliasing only and a window of a different size, the smoothed picture is stretched the way the plain blit would have done.
     VkImageBlit bl = {};
-    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bl.srcOffsets[1] = {(int32_t)w, (int32_t)h, 1};
+    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; bl.srcOffsets[1] = {(int32_t)rw, (int32_t)rh, 1};
     bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     bl.dstOffsets[0] = {x, flipY ? y + (int32_t)h : y, 0}; bl.dstOffsets[1] = {x + (int32_t)w, flipY ? y : y + (int32_t)h, 1};
-    vkCmdBlitImage(cb, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, (VkImage)dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
-    static bool logged; if (!logged) { logged = true; host_log("upscale: %s running: %ux%u (crop %ux%u) -> %ux%u", upscale_name(mode), texW, texH, cw, ch, w, h); }
+    vkCmdBlitImage(cb, result, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, (VkImage)dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, (rw == w && rh == h) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    static bool logged; if (!logged) { logged = true; host_log("upscale: %s%s running: %ux%u (crop %ux%u) -> %ux%u", scaleUp ? upscale_name(mode) : "no scaling", aaOK ? " + edge anti-aliasing" : "", texW, texH, cw, ch, w, h); }
     return true;
 }

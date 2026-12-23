@@ -22,8 +22,8 @@ The first world and the start of the second play from start to finish on the tes
 2. Open **NSMBUD Launcher**, choose your game file and `prod.keys`, and press Install. It builds the game for your PC (about 10 to 30 minutes, about 8 GB free space needed while it works).
 3. When it finishes there is a desktop shortcut called NSMBUD. The setup folder removes itself.
 
-In the game: **Esc** (or the **-** button on a pad) opens the menu: volume, options (fullscreen, resolution), restart, exit. **F11** fullscreen, **F12** screenshot, **F10** exit.
-The picture is scaled up with AMD FSR 1.0. Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
+In the game: **Esc** (or the **-** button on a pad) opens the menu: volume, options (fullscreen, resolution, anti-aliasing), restart, exit. **F11** fullscreen, **F12** screenshot, **F10** exit.
+The picture is edge-smoothed (anti-aliasing, switchable in Options) and scaled up with AMD FSR 1.0. Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
 
 If something breaks, run `Collect-Report.bat` in that folder and send the zip it makes.
 

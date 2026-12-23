@@ -26,7 +26,7 @@ static void log_system_info(const std::string& game, const std::string& save) {
 #ifdef __VERSION__
     host_log("system: built with %s", __VERSION__);
 #endif
-    host_log("system: build id: patch 291, compiled %s %s", __DATE__, __TIME__);
+    host_log("system: build id: patch 294, compiled %s %s", __DATE__, __TIME__);
     { std::string sw; if (char* env = GetEnvironmentStringsA()) { for (char* e = env; *e; e += strlen(e) + 1) if (!strncmp(e, "NSMBUD_", 7)) { sw += e; sw += "  "; } FreeEnvironmentStringsA(env); }
       host_log("system: NSMBUD_ switches set in the environment: %s", sw.empty() ? "none" : sw.c_str()); }
     host_log("system: game folder %s, save folder %s", game.c_str(), save.c_str());

@@ -1,6 +1,6 @@
 // The Esc pause menu (patch 279) and its Options page (patch 283).  Drawn by the CPU with plain GDI into a memory bitmap, in the colours of the launcher
 // (sky blue, red / yellow / blue buttons, dark blue outlines) - no game art.
-// Settings live in options.ini next to the game exe: volume, fullscreen and resolution.  The picture is always sharpened with AMD FSR 1.0 (the "scaler" line in options.ini can
+// Settings live in options.ini next to the game exe: volume, fullscreen, resolution and anti-aliasing (patch 292).  The picture is always sharpened with AMD FSR 1.0 (the "scaler" line in options.ini can
 // switch it off for troubleshooting; it is not in the menu).
 #include "host.h"
 #include "pause_menu.h"
@@ -18,7 +18,7 @@ namespace {
 std::atomic<bool> g_open{false};
 std::atomic<int> g_volume{100};          // percent
 std::atomic<int> g_page{0};              // 0 = main page, 1 = Options
-std::atomic<int> g_sel{1};               // main: 0 volume, 1 return, 2 options, 3 restart, 4 exit.  options: 0 fullscreen, 1 resolution, 2 back
+std::atomic<int> g_sel{1};               // main: 0 volume, 1 return, 2 options, 3 restart, 4 exit.  options: 0 fullscreen, 1 resolution, 2 anti-aliasing, 3 back
 std::atomic<bool> g_drag{false};
 std::atomic<uint32_t> g_ver{1};          // goes up whenever the picture has to be drawn again
 std::atomic<uint32_t> g_closes{0};
@@ -35,8 +35,8 @@ std::string options_path() { std::string d = exe_dir(); return d.empty() ? std::
 void save_settings() {
     FILE* f = fopen(options_path().c_str(), "wb"); if (!f) return;
     fprintf(f, "; NSMBUD (recomp) - settings.  The game's Esc menu writes this file; you can also edit it by hand.\r\n");
-    fprintf(f, "; width / height 0 = default (a 1280x720 window, or your desktop resolution in fullscreen).\r\n; scaler (not in the menu): 2 = AMD FSR 1.0 (normal), 1 = sharp, 0 = plain stretch - use 0 if the picture ever looks wrong.\r\n");
-    fprintf(f, "version=2\r\nvolume=%d\r\nfullscreen=%d\r\nwidth=%d\r\nheight=%d\r\nscaler=%d\r\n", g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_mode());
+    fprintf(f, "; width / height 0 = default (a 1280x720 window, or your desktop resolution in fullscreen).\r\n; aa: 1 = edge anti-aliasing on (normal), 0 = off.\r\n; scaler (not in the menu): 2 = AMD FSR 1.0 (normal), 1 = sharp, 0 = plain stretch - use 0 if the picture ever looks wrong.\r\n");
+    fprintf(f, "version=3\r\nvolume=%d\r\nfullscreen=%d\r\nwidth=%d\r\nheight=%d\r\naa=%d\r\nscaler=%d\r\n", g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? 1 : 0, upscale_mode());
     fclose(f);
 }
 void set_volume(int v) {
@@ -55,6 +55,7 @@ void refresh_list() {
     g_list.assign(buf, buf + n * 2);
 }
 void toggle_fullscreen() { g_fs = !g_fs; display_apply_video(g_fs, g_resW, g_resH); save_settings(); g_ver++; }
+void toggle_aa() { upscale_set_aa(!upscale_aa()); save_settings(); g_ver++; }
 void step_resolution(int dir) {
     refresh_list();
     int n = res_count(), i = ((res_index() + dir) % n + n) % n;
@@ -70,7 +71,7 @@ void menu_init() {
     bool have = f != nullptr;
     if (!f && !g_cfg.save_dir.empty()) f = fopen((g_cfg.save_dir + "/nsmbud-settings.ini").c_str(), "rb");   // the volume from before options.ini existed
     if (f) {
-        char line[128]; int scaler = -1, version = 0;
+        char line[128]; int scaler = -1, version = 0, aa = -1;
         while (fgets(line, sizeof line, f)) {
             int v;
             if (sscanf(line, "version=%d", &v) == 1) version = v;
@@ -78,15 +79,17 @@ void menu_init() {
             else if (sscanf(line, "fullscreen=%d", &v) == 1) g_fs = v != 0;
             else if (sscanf(line, "width=%d", &v) == 1) g_resW = std::max(0, std::min(16384, v));
             else if (sscanf(line, "height=%d", &v) == 1) g_resH = std::max(0, std::min(16384, v));
+            else if (sscanf(line, "aa=%d", &v) == 1) aa = v;
             else if (sscanf(line, "scaler=%d", &v) == 1) scaler = v;
         }
         fclose(f);
+        if (version >= 3 && aa >= 0) upscale_set_aa(aa != 0);              // an options.ini from before anti-aliasing existed keeps the new default (on)
         if (version >= 2 && scaler >= 0) upscale_set_mode(scaler);      // an options.ini from before FSR became the default keeps the new default
     }
     if (g_resW <= 0 || g_resH <= 0) g_resW = g_resH = 0;
     audio_out_set_volume(g_volume.load());
-    host_log("menu: settings from %s%s: volume %d%%, fullscreen %d, resolution %dx%d, picture scaler %s (Esc opens the menu)", options_path().c_str(), have ? "" : " (not there yet)",
-             g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_name(upscale_mode()));
+    host_log("menu: settings from %s%s: volume %d%%, fullscreen %d, resolution %dx%d, anti-aliasing %s, picture scaler %s (Esc opens the menu)", options_path().c_str(), have ? "" : " (not there yet)",
+             g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? "on" : "off", upscale_name(upscale_mode()));
     if (!have) save_settings();
 }
 void menu_startup_video(bool* fs, int* w, int* h) { *fs = g_fs; *w = g_resW; *h = g_resH; }
@@ -99,7 +102,7 @@ bool menu_dragging() { return g_drag.load(); }
 
 int menu_key(unsigned vk) {
     // 0x26 up, 0x28 down, 0x25 left, 0x27 right, 0x0d enter, 0x20 space, 0x1b escape (Windows virtual-key codes)
-    const int page = g_page.load(), sel = g_sel.load(), n = page == 0 ? 5 : 3;
+    const int page = g_page.load(), sel = g_sel.load(), n = page == 0 ? 5 : 4;
     switch (vk) {
         case 0x1b: if (page == 1) { leave_options(); return MENU_NONE; } return MENU_RETURN;
         case 0x26: g_sel = (sel + n - 1) % n; g_ver++; return MENU_NONE;
@@ -107,7 +110,7 @@ int menu_key(unsigned vk) {
         case 0x25: case 0x27: {
             int dir = vk == 0x27 ? 1 : -1;
             if (page == 0) { if (sel == 0) { set_volume(g_volume.load() + 5 * dir); save_settings(); } }
-            else if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(dir);
+            else if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(dir); else if (sel == 2) toggle_aa();
             return MENU_NONE;
         }
         case 0x0d: case 0x20:
@@ -116,7 +119,7 @@ int menu_key(unsigned vk) {
                 if (sel == 2) { enter_options(); return MENU_NONE; }
                 return sel == 3 ? MENU_RESTART : sel == 4 ? MENU_EXIT : MENU_NONE;
             }
-            if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(1); else leave_options();
+            if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(1); else if (sel == 2) toggle_aa(); else leave_options();
             return MENU_NONE;
     }
     return MENU_NONE;
@@ -141,7 +144,7 @@ bool menu_plus_active() { return GetTickCount64() < g_plus_until.load(); }
 namespace {
 const COLORREF RED_ = RGB(208, 43, 43), YEL_ = RGB(255, 201, 28), BLUE_ = RGB(47, 111, 208), NAVY_ = RGB(20, 36, 88), WHITE_ = RGB(255, 255, 255);
 
-struct Lay { int pw, ph; double s; RECT title, volLabel, volRow, track, btn[4], opt[2], back, hint; };
+struct Lay { int pw, ph; double s; RECT title, volLabel, volRow, track, btn[4], opt[3], back, hint; };
 Lay layout(uint32_t cw, uint32_t ch) {
     double s = ch / 720.0;
     s = std::max(0.6, std::min(3.0, s));
@@ -154,8 +157,8 @@ Lay layout(uint32_t cw, uint32_t ch) {
     L.volRow = R(30, 88, 530, 170);
     L.track = R(44, 134, 516, 154);
     for (int i = 0; i < 4; i++) L.btn[i] = R(70, 184 + i * 60, 490, 232 + i * 60);
-    for (int i = 0; i < 2; i++) L.opt[i] = R(30, 116 + i * 84, 530, 184 + i * 84);
-    L.back = R(70, 316, 490, 364);
+    for (int i = 0; i < 3; i++) L.opt[i] = R(30, 104 + i * 72, 530, 168 + i * 72);
+    L.back = R(70, 332, 490, 380);
     L.hint = R(20, 420, 540, 440);
     return L;
 }
@@ -236,7 +239,8 @@ void render(const Lay& L) {
         if (ri == 0) snprintf(rv, sizeof rv, "DEFAULT"); else snprintf(rv, sizeof rv, "%d x %d", g_list[(ri - 1) * 2], g_list[(ri - 1) * 2 + 1]);
         option_row(dc, L, L.opt[0], "FULLSCREEN", g_fs ? "ON" : "OFF", sel == 0, mid);
         option_row(dc, L, L.opt[1], "RESOLUTION", rv, sel == 1, mid);
-        button(dc, L, L.back, "BACK", YEL_, NAVY_, sel == 2, mid);
+        option_row(dc, L, L.opt[2], "ANTI-ALIASING", upscale_aa() ? "ON" : "OFF", sel == 2, mid);
+        button(dc, L, L.back, "BACK", YEL_, NAVY_, sel == 3, mid);
         text(dc, "Esc or pad X: back      Up / Down: choose      Left / Right or Enter: change", L.hint, NAVY_, DT_CENTER | DT_VCENTER, small_);
     }
     DeleteObject(big); DeleteObject(mid); DeleteObject(small_);
@@ -277,8 +281,8 @@ int menu_mouse(int event, int x, int y, uint32_t cw, uint32_t ch) {
         if (in(L.volRow, mx, my)) hit = 0;
         for (int i = 0; i < 4; i++) if (in(L.btn[i], mx, my)) hit = i + 1;
     } else {
-        for (int i = 0; i < 2; i++) if (in(L.opt[i], mx, my)) hit = i;
-        if (in(L.back, mx, my)) hit = 2;
+        for (int i = 0; i < 3; i++) if (in(L.opt[i], mx, my)) hit = i;
+        if (in(L.back, mx, my)) hit = 3;
     }
     if (event == 0) { if (hit >= 0 && hit != g_sel.load()) { g_sel = hit; g_ver++; } return MENU_NONE; }
     if (event == 1 && hit >= 0) {
@@ -289,8 +293,9 @@ int menu_mouse(int event, int x, int y, uint32_t cw, uint32_t ch) {
             return hit == 3 ? MENU_RESTART : MENU_EXIT;
         }
         g_sel = hit; g_ver++;
-        if (hit == 2) { leave_options(); return MENU_NONE; }
+        if (hit == 3) { leave_options(); return MENU_NONE; }
         if (hit == 0) { toggle_fullscreen(); return MENU_NONE; }
+        if (hit == 2) { toggle_aa(); return MENU_NONE; }
         const RECT& r = L.opt[hit];
         int dir = mx < r.left + (r.right - r.left) * 3 / 4 ? -1 : 1;     // the left half of the value is "previous", the right half "next"
         if (mx < r.left + (r.right - r.left) / 2) dir = 0;               // the label itself only selects the row

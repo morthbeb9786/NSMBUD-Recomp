@@ -8,9 +8,11 @@
 enum ScalerMode { SCALER_STANDARD = 0, SCALER_SHARP = 1, SCALER_FSR1 = 2, SCALER_COUNT = 3 };
 
 int  upscale_mode();
+bool upscale_aa();                 // patch 292: edge anti-aliasing (a pass over the game picture before the scaler); on by default
+void upscale_set_aa(bool on);
 void upscale_set_mode(int m);
 const char* upscale_name(int m);
-// true when the chosen scaler will really run for this picture (it does nothing when the window picture is not bigger than the game picture)
+// true when the chosen scaler (or the anti-aliasing) will really run for this picture (the scaler does nothing when the window picture is not bigger than the game picture)
 bool upscale_will_run(uint32_t outW, uint32_t outH, uint32_t srcW, uint32_t srcH);
 // Records the scaling into the frame command buffer and copies the result into the window image (which must be in TRANSFER_DST layout).
 // srcView must be a 2D view of the game picture in SHADER_READ_ONLY layout.  Returns false (having drawn nothing) if it could not.

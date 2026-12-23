@@ -1,0 +1,94 @@
+#version 450
+// Edge anti-aliasing (patch 292).  Written for this project; it works in the same general way as the well-known post-process family
+// ("find the edge, find how far it runs, blend the pixel along the edge"), with its own code.
+// It runs on the finished game picture BEFORE the upscaler, so FSR then enlarges a picture whose stair-steps are already smoothed.
+// Push constants: Const0.xy = crop origin in source pixels (uint), Const0.zw = crop size (uint),
+//                 Const1.xy = 1 / source texture size (float bits), (Const1.zw, Const2, Const3, Sample unused)
+layout(push_constant) uniform PC { uvec4 Const0; uvec4 Const1; uvec4 Const2; uvec4 Const3; uvec4 Sample; };
+layout(set=0,binding=0) uniform texture2D InputTexture;
+layout(set=0,binding=1) uniform sampler InputSampler;
+layout(set=0,binding=2,rgba8) uniform writeonly image2D OutputTexture;
+layout(local_size_x=8, local_size_y=8) in;
+
+const float EDGE_THRESHOLD = 0.125;      // an edge needs at least this fraction of the brightest nearby value as contrast ...
+const float EDGE_MIN       = 0.0625;     // ... and never less than this much (keeps dark flat areas untouched)
+const float SUBPIXEL       = 0.75;       // how strongly single bright / dark pixels and very thin lines are softened
+
+ivec2 gOrg; ivec2 gSize; vec2 gInv;
+
+vec3 fetch(ivec2 p) { p = clamp(p, ivec2(0), gSize - 1); return texelFetch(sampler2D(InputTexture, InputSampler), p + gOrg, 0).rgb; }
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+// a smooth (bilinear) read at a position given in crop pixels, kept inside the crop so nothing from outside it leaks in
+vec3 tap(vec2 pos) {
+    pos = clamp(pos, vec2(0.5), vec2(gSize) - 0.5);
+    return textureLod(sampler2D(InputTexture, InputSampler), (pos + vec2(gOrg)) * gInv, 0.0).rgb;
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    gOrg = ivec2(Const0.xy); gSize = ivec2(Const0.zw); gInv = uintBitsToFloat(Const1.xy);
+    if (id.x >= uint(gSize.x) || id.y >= uint(gSize.y)) return;
+    ivec2 p = ivec2(id);
+
+    vec3 cM = fetch(p);
+    float lM  = luma(cM);
+    float lN  = luma(fetch(p + ivec2( 0, -1))), lS  = luma(fetch(p + ivec2( 0,  1)));
+    float lW  = luma(fetch(p + ivec2(-1,  0))), lE  = luma(fetch(p + ivec2( 1,  0)));
+    float lNW = luma(fetch(p + ivec2(-1, -1))), lNE = luma(fetch(p + ivec2( 1, -1)));
+    float lSW = luma(fetch(p + ivec2(-1,  1))), lSE = luma(fetch(p + ivec2( 1,  1)));
+
+    float lMin = min(lM, min(min(lN, lS), min(lW, lE)));
+    float lMax = max(lM, max(max(lN, lS), max(lW, lE)));
+    float range = lMax - lMin;
+    if (range < max(EDGE_MIN, lMax * EDGE_THRESHOLD)) {          // no edge here: the pixel is passed on as it is
+        imageStore(OutputTexture, p, vec4(cM, 1.0));
+        return;
+    }
+
+    // how much this pixel differs from the blurred picture around it (catches lone pixels and one-pixel-thin lines)
+    float lLow = (2.0 * (lN + lS + lW + lE) + (lNW + lNE + lSW + lSE)) / 12.0;
+    float sub = clamp(abs(lLow - lM) / range, 0.0, 1.0);
+    sub = smoothstep(0.0, 1.0, sub); sub = sub * sub * SUBPIXEL;
+
+    // does the edge run across (horizontal edge) or up and down (vertical edge)?  Second differences, so thin lines count too.
+    float horz = 2.0 * abs(lN - 2.0 * lM + lS) + abs(lNW - 2.0 * lW + lSW) + abs(lNE - 2.0 * lE + lSE);
+    float vert = 2.0 * abs(lW - 2.0 * lM + lE) + abs(lNW - 2.0 * lN + lNE) + abs(lSW - 2.0 * lS + lSE);
+    bool isH = horz >= vert;
+
+    // the neighbour across the edge with the stronger step is the one the edge lies next to
+    float l1 = isH ? lN : lW, l2 = isH ? lS : lE;
+    float g1 = abs(l1 - lM), g2 = abs(l2 - lM);
+    bool firstSide = g1 >= g2;
+    float grad = max(g1, g2);
+    float lOther = firstSide ? l1 : l2;
+    float lEdge = 0.5 * (lM + lOther);                           // brightness half way across the edge
+    float gScaled = 0.25 * grad;
+
+    vec2 along = isH ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec2 perp  = (isH ? vec2(0.0, 1.0) : vec2(1.0, 0.0)) * (firstSide ? -1.0 : 1.0);
+    vec2 base = vec2(p) + 0.5;
+    vec2 edgePos = base + perp * 0.5;                            // on the edge itself, half a pixel towards the other side
+
+    // walk both ways along the edge until the contrast across it changes (the end of the step)
+    const float STEP[12] = float[12](1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
+    float dPos = 0.0, dNeg = 0.0, ePos = 0.0, eNeg = 0.0;
+    bool donePos = false, doneNeg = false;
+    for (int i = 0; i < 12; i++) {
+        if (!donePos) { dPos += STEP[i]; ePos = luma(tap(edgePos + along * dPos)) - lEdge; donePos = abs(ePos) >= gScaled; }
+        if (!doneNeg) { dNeg += STEP[i]; eNeg = luma(tap(edgePos - along * dNeg)) - lEdge; doneNeg = abs(eNeg) >= gScaled; }
+        if (donePos && doneNeg) break;
+    }
+
+    bool nearPos = dPos < dNeg;
+    float dNear = nearPos ? dPos : dNeg;
+    float eNear = nearPos ? ePos : eNeg;
+    float span = dPos + dNeg;
+    // only blend when the end of the step is on the other side of the edge from this pixel; otherwise the pixel already belongs to its side
+    bool centreBelow = (lM - lEdge) < 0.0;
+    bool endBelow = eNear < 0.0;
+    float offset = (centreBelow != endBelow) ? (0.5 - dNear / span) : 0.0;
+    offset = max(offset, sub);
+
+    vec3 c = tap(base + perp * offset);
+    imageStore(OutputTexture, p, vec4(clamp(c, 0.0, 1.0), 1.0));
+}

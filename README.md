@@ -14,7 +14,7 @@ Currently one title: **title ID `0100EA80032EA000`, New Super Mario Bros. Deluxe
 
 ## Status
 
-The first world and the start of the second play from start to finish on the test PCs. Later worlds are being worked through. Expect bugs; reports with the log zip are very welcome.
+The first world and the start of the second world play from start to finish on the test PCs. Later worlds are being tested but little to no problems are expected. Expect bugs; reports with the log zip are very welcome.
 
 ## For players
 

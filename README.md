@@ -1,4 +1,4 @@
-# NSMBUD: a static recompilation for Windows
+# NSMBUD: a static recompilation New Super Mario Bros. Delux U Windows Edition.
 
 A static recompiler and native Windows runtime for New Super Mario Bros. Delux U, Switch version. one specific 32-bit ARM console game (see "Supported game" below). It translates the original game code into C++ **on your own PC,
 from your own copy of the game**, and runs it with its own Vulkan graphics layer, audio, and keyboard / Xbox / DualShock 4 / DualSense / Switch Pro pad input.

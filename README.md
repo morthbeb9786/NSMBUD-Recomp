@@ -1,6 +1,6 @@
-# NSMBUD: a static recompilation New Super Mario Bros. Deluxe U Windows Edition.
+# NSMBUD: a static recompilation for Windows
 
-A static recompiler and native Windows runtime for New Super Mario Bros. Deluxe U, Switch version. one specific 32-bit ARM console game (see "Supported game" below). It translates the original game code into C++ **on your own PC,
+A static recompiler and native Windows runtime for one specific 32-bit ARM console game (see "Supported game" below). It translates the original game code into C++ **on your own PC,
 from your own copy of the game**, and runs it with its own Vulkan graphics layer, audio, and keyboard / Xbox / DualShock 4 / DualSense / Switch Pro pad input.
 
 **This repository contains no game data and no game artwork.** You need a legally obtained copy of the game and your own `prod.keys`. The translated game code is created on your PC during
@@ -10,11 +10,11 @@ This project is not affiliated with, endorsed by or connected to Nintendo. Ninte
 
 ## Supported game
 
-Currently one title: **title ID `0100EA80032EA000`, New Super Mario Bros. Deluxe U base game, version 1.0.0**, as an `.xci` dump of a cartridge you own. Updates and other versions are not supported.
+Currently one title: **title ID `0100EA80032EA000`, base game, version 1.0.0**, as an `.xci` dump of a cartridge you own. Updates and other versions are not supported.
 
 ## Status
 
-The first world and the start of the second world play from start to finish on the test PCs. Later worlds are being tested but little to no problems are expected. Expect bugs; reports with the log zip are very welcome.
+The first world and the start of the second play from start to finish on the test PCs. Later worlds are being worked through. Expect bugs; reports with the log zip are very welcome.
 
 ## For players
 

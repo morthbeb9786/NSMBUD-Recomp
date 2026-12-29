@@ -1,6 +1,6 @@
-# NSMBUD: a static recompilation for Windows
+# New Super Mario Bros. Deluxe U: a static recompilation for Windows
 
-A static recompiler and native Windows runtime for one specific 32-bit ARM console game (see "Supported game" below). It translates the original game code into C++ **on your own PC,
+A static recompiler and native Windows runtime for New Super Mario Bros. Deluxe U. It translates the original game code into C++ **on your own PC,
 from your own copy of the game**, and runs it with its own Vulkan graphics layer, audio, and keyboard / Xbox / DualShock 4 / DualSense / Switch Pro pad input.
 
 **This repository contains no game data and no game artwork.** You need a legally obtained copy of the game and your own `prod.keys`. The translated game code is created on your PC during

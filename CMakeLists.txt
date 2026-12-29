@@ -40,7 +40,7 @@ endif()
 if(WIN32)
   # the launcher: choose the game file and keys, save, desktop shortcut, play
   add_executable(nsmbud-launcher WIN32 launcher/launcher.cpp)
-  target_link_libraries(nsmbud-launcher PRIVATE user32 gdi32 shell32 ole32 oleaut32 comdlg32 comctl32 uuid)
+  target_link_libraries(nsmbud-launcher PRIVATE user32 gdi32 shell32 ole32 oleaut32 comdlg32 comctl32 uuid winhttp)
 endif()
 if(NOT WIN32)
   find_package(Threads REQUIRED)

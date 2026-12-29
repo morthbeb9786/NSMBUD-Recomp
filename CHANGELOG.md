@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.7.4
+
+Build patch 324. Worlds 1 to 4 now play from start to finish and work as intended.
+
+**Fixed**
+- World 3: the water spray at the top of the big waterfalls was drawn thin and ragged (the top edge was cut into scallops, or missing). It now has the broad, smooth rounded top the console draws.
+- The menu from a pad (View / - button) did nothing when the game window was not the active window, although the game itself still saw the button. It now opens either way. (Esc is a keyboard key, so the window still has to be the active one for Esc: click it first.)
+
+**Added**
+- A new launcher, in a castle style. The desktop shortcut now opens it and **PLAY** starts the game. Installing or updating replaces the old shortcut that went straight to the game.
+- **UPDATE**: when the launcher opens it asks GitHub which version is the newest (one small request, nothing about you is sent). If there is a newer one the big button turns orange and says UPDATE. It asks before it downloads anything, fetches a small update file (`NSMBUD-Update.zip`) from this project's release page, and rebuilds the game on your PC. Your saved games and settings are kept and no game file or `prod.keys` is needed. "Update file..." uses an update zip you downloaded yourself; "Repair" starts the install again.
+- The Xbox Series Share button (and the Switch Capture button and the PlayStation touch pad) also open the menu.
+- The first lines of the log now say which version and patch the game was built from.
+
+**Updating from 0.7.0**: unzip the new `NSMBUD-Setup.zip` next to your `NSMBUD` folder, open its launcher and press **Update install** (no game file needed; about 10 to 30 minutes). From then on the launcher's UPDATE button does it.
+
+**Known issues**
+- One screen effect used by some levels is not drawn yet.
+- Worlds 5 and later have not been played through yet.
+- The Android and MediaTek reports (issue 1) are not solved.
+
 ## v0.7.0
 
 Worlds 1 and 2 now play from start to finish and work as intended.

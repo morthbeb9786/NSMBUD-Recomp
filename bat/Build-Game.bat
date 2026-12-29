@@ -6,6 +6,14 @@ cd /d "%~dp0"
 if not exist runtime\gpu_vk.cpp cd /d "%~dp0.."
 if exist patch.txt for /f "usebackq delims=" %%P in ("patch.txt") do echo Running patch %%P
 if not exist logs mkdir logs
+rem patch 315: write runtime\buildinfo.h from patch.txt and the launcher's version number, so the log says exactly which build ran
+set "BP=unknown"
+if exist patch.txt set /p BP=<patch.txt
+set "BV=unknown"
+for /f "usebackq delims=" %%V in (`powershell -NoProfile -Command "$m = Select-String -Path launcher\launcher.cpp -Pattern 'Version: (\d+\.\d+\.\d+)'; if ($m) { $m.Matches[0].Groups[1].Value }"`) do set "BV=%%V"
+> runtime\buildinfo.h echo // made by the build from patch.txt and launcher\launcher.cpp. Do not edit.
+>> runtime\buildinfo.h echo #define NSMBUD_BUILD_PATCH "%BP%"
+>> runtime\buildinfo.h echo #define NSMBUD_BUILD_VERSION "%BV%"
 if exist "C:\Program Files\LLVM\bin\clang++.exe" set "PATH=%PATH%;C:\Program Files\LLVM\bin"
 clang++ --version >nul 2>nul
 if errorlevel 1 goto noclang

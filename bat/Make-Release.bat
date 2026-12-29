@@ -1,5 +1,6 @@
 @echo off
 rem Make-Release.bat - builds the download you give to a player: release\NSMBUD-Setup.zip
+rem (patch 324: Make-Update.bat makes the small NSMBUD-Update.zip that the launcher's UPDATE button downloads; release both files together.)
 rem Run it in the x64 Native Tools prompt, in this folder. It needs internet the first time (Get-Dependencies.bat).
 rem The zip holds the launcher, README.txt and a tools folder (build tools, SDL2.dll for controllers, licences). It never holds the game, prod.keys or any game-derived code.
 rem When the player installs, the launcher makes NSMBUD\ (the game, with save\, system_mii\ and tools\ inside it).
@@ -42,6 +43,14 @@ for %%f in (LICENSE LICENSE.txt README.md README.txt) do if exist "%HACT%\%%f" c
 echo Copying the compiler ...
 xcopy /e /i /q /y toolchain "%DEP%\toolchain" >nul
 if errorlevel 1 goto failed
+rem patch 315: write runtime\buildinfo.h from patch.txt and the launcher's version number, so the log says exactly which build ran
+set "BP=unknown"
+if exist patch.txt set /p BP=<patch.txt
+set "BV=unknown"
+for /f "usebackq delims=" %%V in (`powershell -NoProfile -Command "$m = Select-String -Path launcher\launcher.cpp -Pattern 'Version: (\d+\.\d+\.\d+)'; if ($m) { $m.Matches[0].Groups[1].Value }"`) do set "BV=%%V"
+> runtime\buildinfo.h echo // made by the build from patch.txt and launcher\launcher.cpp. Do not edit.
+>> runtime\buildinfo.h echo #define NSMBUD_BUILD_PATCH "%BP%"
+>> runtime\buildinfo.h echo #define NSMBUD_BUILD_VERSION "%BV%"
 copy /y runtime\*.cpp "%DEP%\source\runtime\" >nul
 copy /y runtime\*.h "%DEP%\source\runtime\" >nul
 copy /y runtime\*.inc "%DEP%\source\runtime\" >nul
@@ -53,7 +62,7 @@ set "CXX=%DEP%\toolchain\bin\clang++.exe"
 set "RC="
 "%DEP%\toolchain\bin\x86_64-w64-mingw32-windres.exe" launcher\launcher.rc -O coff -o release\launcher.res >> logs\release.log 2>&1
 if exist release\launcher.res set "RC=release\launcher.res"
-"%CXX%" -std=c++17 -O2 -static -mwindows -Wl,--subsystem,windows launcher\launcher.cpp %RC% -o "%REL%\NSMBUD Launcher.exe" -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lcomdlg32 -lcomctl32 -luuid >> logs\release.log 2>&1
+"%CXX%" -std=c++17 -O2 -static -mwindows -Wl,--subsystem,windows launcher\launcher.cpp %RC% -o "%REL%\NSMBUD Launcher.exe" -luser32 -lgdi32 -lshell32 -lole32 -loleaut32 -lcomdlg32 -lcomctl32 -luuid -lwinhttp >> logs\release.log 2>&1
 if errorlevel 1 goto failed
 if not defined RC echo (the launcher has no icon: windres did not run)
 echo Making the zip ...

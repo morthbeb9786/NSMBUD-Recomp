@@ -11,6 +11,15 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <cpuid.h>
+#if __has_include("buildinfo.h")
+#include "buildinfo.h"
+#endif
+#ifndef NSMBUD_BUILD_PATCH
+#define NSMBUD_BUILD_PATCH "patch unknown"
+#endif
+#ifndef NSMBUD_BUILD_VERSION
+#define NSMBUD_BUILD_VERSION "unknown"
+#endif
 // What this PC is, written at the top of the run log, so a report from another machine says what it was run on.
 static void log_system_info(const std::string& game, const std::string& save) {
     SetProcessDPIAware();
@@ -26,7 +35,7 @@ static void log_system_info(const std::string& game, const std::string& save) {
 #ifdef __VERSION__
     host_log("system: built with %s", __VERSION__);
 #endif
-    host_log("system: build id: patch 294, compiled %s %s", __DATE__, __TIME__);
+    host_log("system: build id: %s, release %s, compiled %s %s", NSMBUD_BUILD_PATCH, NSMBUD_BUILD_VERSION, __DATE__, __TIME__);   // patch 315: both come from patch.txt and the launcher version, written by the build
     { std::string sw; if (char* env = GetEnvironmentStringsA()) { for (char* e = env; *e; e += strlen(e) + 1) if (!strncmp(e, "NSMBUD_", 7)) { sw += e; sw += "  "; } FreeEnvironmentStringsA(env); }
       host_log("system: NSMBUD_ switches set in the environment: %s", sw.empty() ? "none" : sw.c_str()); }
     host_log("system: game folder %s, save folder %s", game.c_str(), save.c_str());

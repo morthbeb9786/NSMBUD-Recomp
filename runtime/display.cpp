@@ -230,7 +230,16 @@ static void menu_mouse_msg(HWND h, int ev, LPARAM lp) {
 static void pad_tick() {
     static uint32_t prev = 0; static ULONGLONG hold_since[4] = {0, 0, 0, 0}, next_rep[4] = {0, 0, 0, 0};
     const uint32_t m = hid_menu_pad(), pressed = m & ~prev; prev = m;
-    if (!menu_is_open()) { if ((pressed & PAD_MENU) && gfx_active()) { host_log("menu: opened from the pad (- button)"); menu_open(); } return; }
+    if (!menu_is_open()) {
+        if (pressed & PAD_MENU) {
+            static int nlog = 0;
+            if (!gfx_active()) { if (nlog++ < 20) host_log("menu: View/Share pressed on the pad but the picture is not ready yet, so the menu did not open"); return; }
+            if (nlog++ < 40) host_log("menu: opened from the pad (View / Share button; window focus %d)", GetForegroundWindow() == g_hwnd ? 1 : 0);
+            if (g_hwnd && GetForegroundWindow() != g_hwnd) SetForegroundWindow(g_hwnd);      // patch 324: bring the window forward if Windows lets us, so the menu can be seen
+            menu_open();
+        }
+        return;
+    }
     auto act = [](int a) { if (a) menu_do(a); };
     if (pressed & PAD_CONFIRM) act(menu_key(0x0d));
     if (pressed & PAD_BACK) { act(menu_key(0x1b)); return; }
@@ -249,6 +258,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             host_log("window closed: exiting");
             ExitProcess(0);
             return 0;
+        case WM_ACTIVATEAPP: { static int nlog = 0; if (nlog++ < 60) host_log("window: %s", wp ? "the game window has focus" : "the game window lost focus (keyboard keys, including Esc, go to the other window; the pad menu still works)"); break; }   // patch 324
         case WM_ERASEBKGND: return 1;
         case WM_PAINT:
             if (gfx_active()) { ValidateRect(h, nullptr); return 0; }   // Vulkan owns the picture
@@ -261,6 +271,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
                 if (wp == VK_ESCAPE || wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT || wp == VK_RETURN || wp == VK_SPACE) { int act = menu_key((unsigned)wp); if (act) menu_do(act); }
                 return 0;
             }
+            if (wp == VK_ESCAPE) { static int nlog = 0; if (nlog++ < 40) host_log("menu: Esc pressed (picture ready %d)", gfx_active() ? 1 : 0); }
             if (wp == VK_ESCAPE && gfx_active()) { SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))); menu_open(); return 0; }   // patch 279: Esc opens the pause menu
             if (wp == VK_F11) { set_fullscreen(h, !g_fullscreen); return 0; }
             if (false && wp == VK_F7) { g_gpu_flip_face = !g_gpu_flip_face; host_log("F7: front face flipped = %d", (int)g_gpu_flip_face); return 0; }

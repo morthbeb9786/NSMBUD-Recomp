@@ -23,6 +23,7 @@ enum : uint64_t {
     NB_L = 1ull << 6, NB_R = 1ull << 7, NB_ZL = 1ull << 8, NB_ZR = 1ull << 9, NB_PLUS = 1ull << 10, NB_MINUS = 1ull << 11,
     NB_LEFT = 1ull << 12, NB_UP = 1ull << 13, NB_RIGHT = 1ull << 14, NB_DOWN = 1ull << 15,
     NB_LS_LEFT = 1ull << 16, NB_LS_UP = 1ull << 17, NB_LS_RIGHT = 1ull << 18, NB_LS_DOWN = 1ull << 19,
+    NB_MISC = 1ull << 30,      /* patch 324: Xbox Series Share / Switch Capture / PlayStation touch pad: only ever opens the menu, never reaches the game */
     NB_RS_LEFT = 1ull << 20, NB_RS_UP = 1ull << 21, NB_RS_RIGHT = 1ull << 22, NB_RS_DOWN = 1ull << 23,
 };
 struct XPad { WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };
@@ -125,6 +126,7 @@ static bool sdl_pad(NpadSample* out, bool xinputPresent) {
     if (btn(0)) b |= NB_B;  if (btn(1)) b |= NB_A;  if (btn(2)) b |= NB_Y;  if (btn(3)) b |= NB_X;      // south, east, west, north
     if (btn(4)) b |= NB_MINUS; if (btn(6)) b |= NB_PLUS; if (btn(7)) b |= NB_STICK_L; if (btn(8)) b |= NB_STICK_R;
     if (btn(9)) b |= NB_L; if (btn(10)) b |= NB_R;
+    if (btn(15) || btn(20)) b |= NB_MISC;      // patch 324: SDL's 'misc 1' (Xbox Series Share, Switch Capture) and the PlayStation touch pad
     if (btn(11)) b |= NB_UP; if (btn(12)) b |= NB_DOWN; if (btn(13)) b |= NB_LEFT; if (btn(14)) b |= NB_RIGHT;
     if (A.GCAxis(gc, 4) > 12000) b |= NB_ZL;  if (A.GCAxis(gc, 5) > 12000) b |= NB_ZR;                 // the triggers are axes in SDL (a Switch Pro's are buttons that read 0 or full)
     btn_set_sdl_pad(kind);
@@ -135,23 +137,31 @@ static bool sdl_pad(NpadSample* out, bool xinputPresent) {
 }
 // patch 286: the Esc menu can be used from a pad.  The window thread asks for the pad's state as menu keys (see pause_menu.h); only while the game window has focus.
 uint32_t hid_menu_pad() {
-    if (!window_has_focus()) return 0;
-    uint64_t b = 0; int lx = 0, ly = 0;
+    // patch 324: this no longer needs the game window to have focus. The game itself reads the pad whether or not the window has focus (so it kept playing and saw the View button as the
+    // game's - button), but the menu would not open: View and Esc seemed to "sometimes" do nothing whenever the window had lost focus. The menu now opens from the pad either way.
+    const bool foc = window_has_focus();
+    uint64_t b = 0; int lx = 0, ly = 0; bool xb = false, sb = false;
     XPad p;
     if (pad_state(&p)) {
         if (p.buttons & 0x1000) b |= NB_B;  if (p.buttons & 0x2000) b |= NB_A;  if (p.buttons & 0x4000) b |= NB_Y;  if (p.buttons & 0x8000) b |= NB_X;
         if (p.buttons & 0x0010) b |= NB_PLUS; if (p.buttons & 0x0020) b |= NB_MINUS;
         if (p.buttons & 0x0001) b |= NB_UP;   if (p.buttons & 0x0002) b |= NB_DOWN; if (p.buttons & 0x0004) b |= NB_LEFT; if (p.buttons & 0x0008) b |= NB_RIGHT;
         lx = stick_axis(p.lx, 7849); ly = stick_axis(p.ly, 7849);
+        xb = (p.buttons & 0x0030) != 0;
     }
     NpadSample sp = {0, 0, 0, 0, 0};
-    if (sdl_pad(&sp, g_xget != nullptr)) { b |= sp.buttons; if (sp.lx || sp.ly) { lx = sp.lx; ly = sp.ly; } }
+    if (sdl_pad(&sp, g_xget != nullptr)) { b |= sp.buttons; sb = (sp.buttons & (NB_PLUS | NB_MINUS | NB_MISC)) != 0; if (sp.lx || sp.ly) { lx = sp.lx; ly = sp.ly; } }
+    {   // patch 324: every press of View (-), Menu (+) or Share is written to the log (the first 80), with which reader saw it and whether the window had focus
+        static uint64_t last = 0; static int nlog = 0; const uint64_t mask = NB_PLUS | NB_MINUS | NB_MISC;
+        if (((b ^ last) & mask) && nlog < 80) { nlog++; host_log("input: pad buttons View(-)=%d Menu(+)=%d Share=%d  (seen by: XInput %d, SDL %d; window focus %d)", (b & NB_MINUS) ? 1 : 0, (b & NB_PLUS) ? 1 : 0, (b & NB_MISC) ? 1 : 0, xb ? 1 : 0, sb ? 1 : 0, foc ? 1 : 0); }
+        last = b;
+    }
     uint32_t m = 0;
     if ((b & NB_UP) || ly > 16000) m |= PAD_UP;      if ((b & NB_DOWN) || ly < -16000) m |= PAD_DOWN;
     if ((b & NB_LEFT) || lx < -16000) m |= PAD_LEFT; if ((b & NB_RIGHT) || lx > 16000) m |= PAD_RIGHT;
     if (b & (NB_A | NB_B)) m |= PAD_CONFIRM;
-    if (b & (NB_X | NB_Y | NB_PLUS | NB_MINUS)) m |= PAD_BACK;
-    if (b & NB_MINUS) m |= PAD_MENU;
+    if (b & (NB_X | NB_Y | NB_PLUS | NB_MINUS | NB_MISC)) m |= PAD_BACK;
+    if (b & (NB_MINUS | NB_MISC)) m |= PAD_MENU;
     return m;
 }
 static NpadSample read_input() {
@@ -193,7 +203,7 @@ static NpadSample read_input() {
             n.rx = rx; n.ry = ry;
         }
         { NpadSample sp = {0, 0, 0, 0, 0};      // patch 270: DualShock 4, DualSense, Switch Pro (through SDL2); works whether or not the window has focus
-          if (sdl_pad(&sp, g_xget != nullptr)) { n.buttons |= sp.buttons; if (sp.lx || sp.ly) { n.lx = sp.lx; n.ly = sp.ly; } if (sp.rx || sp.ry) { n.rx = sp.rx; n.ry = sp.ry; } } }
+          if (sdl_pad(&sp, g_xget != nullptr)) { n.buttons |= (sp.buttons & ~NB_MISC); if (sp.lx || sp.ly) { n.lx = sp.lx; n.ly = sp.ly; } if (sp.rx || sp.ry) { n.rx = sp.rx; n.ry = sp.ry; } } }
         if (n.lx > 32767) n.lx = 32767; if (n.lx < -32767) n.lx = -32767; if (n.ly > 32767) n.ly = 32767; if (n.ly < -32767) n.ly = -32767;
         // the sticks also report as buttons, like on the real thing
         if (n.lx < -16000) n.buttons |= NB_LS_LEFT;  if (n.lx > 16000) n.buttons |= NB_LS_RIGHT;

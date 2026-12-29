@@ -2,6 +2,7 @@
 rem Analyze-And-Lift.bat - translates the game WITHOUT Ghidra: analyze reads exefs\main, then lift translates it.
 rem Run it from the x64 Native Tools / Developer Command Prompt for VS, then run Build-Game.bat (a full rebuild).
 rem Your current working build is kept: out is renamed to out_ghidra and build\nsmbud.exe is copied to nsmbud-ghidra-version.exe.
+setlocal
 cd /d "%~dp0"
 if not exist runtime\gpu_vk.cpp cd /d "%~dp0.."
 set GAMEDIR=D:\Work\NSMBUD\GAME\RAW

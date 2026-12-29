@@ -1,6 +1,6 @@
-# New Super Mario Bros. Deluxe U: a static recompilation for Windows
+# NSMBUD: a static recompilation for Windows
 
-A static recompiler and native Windows runtime for New Super Mario Bros. Deluxe U. It translates the original game code into C++ **on your own PC,
+A static recompiler and native Windows runtime for one specific 32-bit ARM console game (see "Supported game" below). It translates the original game code into C++ **on your own PC,
 from your own copy of the game**, and runs it with its own Vulkan graphics layer, audio, and keyboard / Xbox / DualShock 4 / DualSense / Switch Pro pad input.
 
 **This repository contains no game data and no game artwork.** You need a legally obtained copy of the game and your own `prod.keys`. The translated game code is created on your PC during
@@ -14,7 +14,7 @@ Currently one title: **title ID `0100EA80032EA000`, base game, version 1.0.0**, 
 
 ## Status
 
-The first world and the start of the second play from start to finish on the test PCs. Later worlds are being worked through. Expect bugs; reports with the log zip are very welcome.
+Worlds 1 and 2 have been played from start to finish on the test PCs and work as intended. Later worlds are still being worked through. Expect bugs; reports with the log zip are very welcome. See `CHANGELOG.md` for what changed in each release.
 
 ## For players
 
@@ -22,8 +22,8 @@ The first world and the start of the second play from start to finish on the tes
 2. Open **NSMBUD Launcher**, choose your game file and `prod.keys`, and press Install. It builds the game for your PC (about 10 to 30 minutes, about 8 GB free space needed while it works).
 3. When it finishes there is a desktop shortcut called NSMBUD. The setup folder removes itself.
 
-In the game: **Esc** (or the **-** button on a pad) opens the menu: volume, options (fullscreen, resolution, anti-aliasing), restart, exit. **F11** fullscreen, **F12** screenshot, **F10** exit.
-The picture is edge-smoothed (anti-aliasing, switchable in Options) and scaled up with AMD FSR 1.0. Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
+In the game: **Esc** (or the **-** button on a pad) opens the menu: volume, options, restart, exit. **F11** fullscreen, **F12** screenshot, **F10** exit.
+Options: fullscreen, resolution, render scale (1x to 6x, a bigger picture drawn inside the game), anti-aliasing, upscaler (plain stretch, sharp, or AMD FSR 1.0, the default), FSR sharpness, and the button pictures (Auto shows Xbox or PlayStation buttons to match the pad you use; or pick Xbox, PlayStation or the game's own Switch pictures). Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
 
 If something breaks, run `Collect-Report.bat` in that folder and send the zip it makes.
 

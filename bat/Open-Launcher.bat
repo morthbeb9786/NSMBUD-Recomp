@@ -1,5 +1,6 @@
 @echo off
 rem Open-Launcher.bat - opens the launcher window (build it first with Build-Game.bat).
+setlocal
 cd /d "%~dp0"
 if not exist runtime\gpu_vk.cpp cd /d "%~dp0.."
 if not exist build\nsmbud-launcher.exe (

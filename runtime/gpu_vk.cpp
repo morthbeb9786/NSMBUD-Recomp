@@ -20,6 +20,7 @@ static bool debug_pictures() { static const bool on = getenv("NSMBUD_DEBUG") != 
 #include <thread>
 #include "host.h"
 #include "upscale.h"
+#include "btnicons.h"
 void audio_screenshot_click();   // audio_out.cpp (patch 282: declared at file scope so it links)
 double g_prof_fence_ms = 0, g_prof_acquire_ms = 0, g_prof_present_ms = 0;
 void host_log(const char* fmt, ...);
@@ -59,6 +60,9 @@ struct Img {
     VkImageView sampView = nullptr;                          // depth images: a view of the depth part alone, for when a shader reads the depth
     uint32_t mips = 1; VkImageView sview = nullptr;           // patch 149: a render target with a mip chain (the game's blur pyramids): sview shows every level to the shaders, view is level 0 for drawing into
     std::vector<std::pair<uint32_t, VkImageView>> swzViews;   // extra views that read the channels swapped around (the game's swizzles)
+    bool mipDirty = true;                                     // patch 306: a render-scale picture was drawn into since its smaller levels were last made
+    uint32_t gw = 0, gh = 0, k = 1;                           // patch 305: the size the game asked for (gw x gh); the picture really is w x h = that times k (the Render scale)
+    uint32_t tint = 0;                                        // patch 303: a key picture whose white symbol is drawn in this 0xRRGGBB colour (blend constant), 0 = none
 };
 struct Slot {
     VkBuffer buf = nullptr; VkDeviceMemory mem = nullptr; uint8_t* map = nullptr; uint32_t used = 0;
@@ -256,6 +260,27 @@ void image_barrier(VkCommandBuffer cb, Img& im, VkImageLayout to, VkPipelineStag
     vkCmdPipelineBarrier2(gfx_frame_cb(), &d);
     im.layout = to;
 }
+// ---- patch 305: Render scale.  The game's full-size pictures (720p scene, 1080p output) are made k times bigger; viewports and scissors are multiplied by k when drawing into them,
+// shaders are told the game's sizes (spec constants, see mxspv.cpp), and the finished picture is shown at its real size.  k is read once, when the first picture is made.
+uint32_t g_rk = 0;
+uint32_t render_k() {
+    if (g_rk) return g_rk;
+    const int wanted = upscale_render_scale(); int k = wanted; const char* why = "";
+    VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(C->phys, &pr);
+    uint64_t heap = 0; for (uint32_t i = 0; i < C->mem.memoryHeapCount; i++) if ((C->mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && C->mem.memoryHeaps[i].size > heap) heap = C->mem.memoryHeaps[i].size;
+    static const int steps[5] = {6, 4, 3, 2, 1};
+    for (int s2 : steps) if (s2 <= k) {
+        const uint64_t est = 215ull * 1024 * 1024 * (uint64_t)s2 * s2;         // the big pictures together with their smaller levels: about 215 MB at 1x
+        if (s2 > 1 && (est > heap / 100 * 55 || 1920u * (uint32_t)s2 > pr.limits.maxImageDimension2D)) { why = " (the card's memory or image size limit)"; k = s2 - 1; continue; }
+        k = s2; break;
+    }
+    { int top = 1; for (int s2 : steps) if (s2 <= k) { top = s2; break; } k = top; }
+    g_rk = (uint32_t)std::max(1, k); upscale_note_render_active((int)g_rk, wanted);
+    host_log("gpu: patch 305: render scale %dx chosen, %ux used%s (card memory %llu MB, largest image %u)", wanted, g_rk, why, (unsigned long long)(heap >> 20), pr.limits.maxImageDimension2D);
+    return g_rk;
+}
+uint32_t mips_for_k(uint32_t k) { uint32_t n = 1; while ((1u << (n - 1)) < k) n++; return n; }      // patch 306: a render-scale picture keeps smaller levels down to about the game's own size (2x: 2 levels, 3x and 4x: 3, 6x: 4)
+uint32_t scale_for(uint32_t w, uint32_t h) { return (w >= 1280 && h >= 720 && w <= 1920 && h <= 1080) ? render_k() : 1u; }
 Img* get_image(const GpuImageRef& r) {
     if (!r.id) return nullptr;
     auto it = g_imgs.find(r.id);
@@ -263,14 +288,17 @@ Img* get_image(const GpuImageRef& r) {
     if (it != g_imgs.end()) {
         Img& im = it->second;
         const uint32_t wantMips = (r.mips > 1 && !is_depth_fmt(r.fmt) && nvn_is_mip_parent(r.id)) ? r.mips : 1;      // only a texture the game draws smaller levels of gets a mip chain: the others would sample levels that nothing ever wrote (black)
-        if (im.w == r.w && im.h == r.h && im.fmt == fmt && im.mips == (wantMips > 1 ? std::min(wantMips, 1u + (uint32_t)std::log2((double)std::max(r.w, r.h))) : 1u)) return &im;
+        uint32_t expMips = wantMips > 1 ? std::min(wantMips, 1u + (uint32_t)std::log2((double)std::max(r.w, r.h))) : 1u;
+        if (!is_depth_fmt(r.fmt) && scale_for(r.w, r.h) > 1) expMips = std::max(expMips, mips_for_k(scale_for(r.w, r.h)));      // patch 306
+        if (im.gw == (r.w ? r.w : 1) && im.gh == (r.h ? r.h : 1) && im.k == scale_for(r.w, r.h) && im.fmt == fmt && im.mips == expMips) return &im;
         vkDeviceWaitIdle(C->dev);
         vkDestroyImageView(C->dev, im.view, nullptr); if (im.sview) vkDestroyImageView(C->dev, im.sview, nullptr); if (im.sampView) vkDestroyImageView(C->dev, im.sampView, nullptr); for (auto& sv : im.swzViews) vkDestroyImageView(C->dev, sv.second, nullptr); vkDestroyImage(C->dev, im.img, nullptr); vkFreeMemory(C->dev, im.mem, nullptr);
         { Img blank; it->second = blank; }      // not erased: the render pass may still hold a pointer to this entry
     }
-    Img im; im.w = r.w ? r.w : 1; im.h = r.h ? r.h : 1; im.nvnFmt = r.fmt; im.fmt = fmt; im.depth = is_depth_fmt(r.fmt);
+    Img im; im.gw = r.w ? r.w : 1; im.gh = r.h ? r.h : 1; im.k = scale_for(r.w, r.h); im.w = im.gw * im.k; im.h = im.gh * im.k; im.nvnFmt = r.fmt; im.fmt = fmt; im.depth = is_depth_fmt(r.fmt);
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     im.mips = (!im.depth && r.mips > 1 && nvn_is_mip_parent(r.id)) ? r.mips : 1;
+    if (!im.depth && im.k > 1) im.mips = std::max(im.mips, mips_for_k(im.k));      // patch 306
     { uint32_t mx = im.w > im.h ? im.w : im.h, full = 1; while (mx > 1) { mx >>= 1; full++; } if (im.mips > full) im.mips = full; }
     ci.imageType = VK_IMAGE_TYPE_2D; ci.format = fmt; ci.extent = {im.w, im.h, 1}; ci.mipLevels = im.mips; ci.arrayLayers = 1;
     ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -290,7 +318,7 @@ Img* get_image(const GpuImageRef& r) {
     if (vkCreateImageView(C->dev, &vi, nullptr, &im.view) != VK_SUCCESS) return nullptr;
     if (im.mips > 1) { VkImageViewCreateInfo sv = vi; sv.subresourceRange.levelCount = im.mips; if (vkCreateImageView(C->dev, &sv, nullptr, &im.sview) != VK_SUCCESS) im.sview = nullptr; }
     if (im.depth) { VkImageViewCreateInfo dv = vi; dv.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT; if (vkCreateImageView(C->dev, &dv, nullptr, &im.sampView) != VK_SUCCESS) im.sampView = nullptr; }
-    host_log("gpu: render target %08x  %ux%u  game format %u -> Vulkan format %d%s (the game made it with %u levels)", r.id, im.w, im.h, r.fmt, (int)fmt, im.mips > 1 ? " (with mip levels)" : "", r.mips);
+    host_log("gpu: render target %08x  %ux%u%s  game format %u -> Vulkan format %d%s (the game made it with %u levels)", r.id, im.w, im.h, im.k > 1 ? " (render scale)" : "", r.fmt, (int)fmt, im.mips > 1 ? " (with mip levels)" : "", r.mips);
     return &(g_imgs[r.id] = im);
 }
 
@@ -307,6 +335,8 @@ ShaderMod* get_shader(uint32_t ctl) {
     return &sm;
 }
 
+uint32_t g_pipeTexK[TEX_BINDINGS];      // patch 305: the scale of the picture bound at each texture number of the draw being made (1 = the game's own size)
+uint32_t pass_k() { const Img* r = (S.nrt && S.colorImg[0]) ? S.colorImg[0] : S.depthImg; return r && r->k > 1 ? r->k : 1u; }
 VkPipeline get_pipeline(ShaderMod* vs, ShaderMod* fs, uint32_t mode, uint32_t vsCtl, uint32_t fsCtl) {
     // the key holds every piece of state that ends up inside the pipeline
     std::string key;
@@ -315,6 +345,7 @@ VkPipeline get_pipeline(ShaderMod* vs, ShaderMod* fs, uint32_t mode, uint32_t vs
     add(&vsCtl, 4); add(&fsCtl, 4); add(&mode, 4); { int ff = g_gpu_flip_face; add(&ff, 4); add(&g_variant, 4); }
     for (uint32_t i = 0; i < S.nrt; i++) { add(&S.colorImg[i]->fmt, 4); }
     VkFormat dfmt = S.depthImg ? S.depthImg->fmt : VK_FORMAT_UNDEFINED; add(&dfmt, 4); add(&S.nrt, 4);
+    { uint32_t pk = pass_k(); add(&pk, 4); add(g_pipeTexK, sizeof g_pipeTexK); }
     add(S.stCmp, 2); add(S.stWr, 2); add(S.at, sizeof S.at); add(S.st, sizeof S.st); add(&S.blend, sizeof S.blend); add(&S.depth, sizeof S.depth); add(&S.ras, sizeof S.ras);
     auto it = g_pipes.find(key);
     if (it != g_pipes.end()) return it->second;
@@ -379,8 +410,12 @@ VkPipeline get_pipeline(ShaderMod* vs, ShaderMod* fs, uint32_t mode, uint32_t vs
     struct { uint32_t func; float ref; } aspec = {S.blend.alphaFunc ? (uint32_t)S.blend.alphaFunc : 8u, S.blend.alphaRef};
     if (g_leaf_at && !S.blend.enable && aspec.func == 8 && (fsCtl == 0x9b912700u || fsCtl == 0x9b914840u)) { aspec.func = 7; aspec.ref = 0.5f; }      // patch 186 experiment: opaque leaf draws keep only pixels whose alpha reaches one half
     if (S.blend.a2c && aspec.func == 8) { aspec.func = 7; aspec.ref = 0.5f; }      // alpha to coverage with one sample per pixel: the pixel is kept where its alpha reaches one half
-    VkSpecializationMapEntry aent[2] = {{0, 0, 4}, {1, 4, 4}};
-    VkSpecializationInfo asi = {2, aent, sizeof aspec, &aspec};
+    // patch 305: constants 0 and 1 are the alpha test; 2 is 1/scale of the picture being drawn into; 3 + n is 1/scale of the picture bound at texture number n
+    struct { uint32_t func; float ref; float fscale; float tscale[TEX_BINDINGS]; } sdata = {aspec.func, aspec.ref, 1.0f / (float)pass_k(), {}};
+    for (uint32_t t = 0; t < TEX_BINDINGS; t++) sdata.tscale[t] = 1.0f / (float)std::max(1u, g_pipeTexK[t]);
+    VkSpecializationMapEntry aent[3 + TEX_BINDINGS] = {{0, 0, 4}, {1, 4, 4}, {2, 8, 4}};
+    for (uint32_t t = 0; t < TEX_BINDINGS; t++) aent[3 + t] = {3 + t, 12 + 4 * t, 4};
+    VkSpecializationInfo asi = {3 + TEX_BINDINGS, aent, sizeof sdata, &sdata};
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT; stages[0].module = vs->mod; stages[0].pName = "main";
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module = fs->mod; stages[1].pName = "main"; stages[1].pSpecializationInfo = &asi;
     VkFormat cfmts[4]; for (uint32_t i = 0; i < S.nrt && i < 4; i++) cfmts[i] = S.colorImg[i]->fmt;
@@ -438,7 +473,7 @@ void ensure_dummy() {
 // pixels back out of the game's memory, undo the layout, and hand them to Vulkan as a real image.
 void end_rendering();
 bool write_png_half(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h); void zip_screenshots();
-struct FileTex { uint32_t key = 0; bool hadBad = false; uint32_t zlogs = 0; uint64_t zFrame = 0; Img im; uint32_t sum = 0; uint64_t fsum = 0, checked = 0, born = 0; uint32_t addr = 0, w = 0, h = 0, fmtN = 0, bytes = 0, bh = 1, layers = 1, layerBytes = 0; VkFormat vk = VK_FORMAT_UNDEFINED; bool ok = false, bad = false, arr = false; };
+struct FileTex { bool rgba = false; bool btnArr = false; int btnPrev = -1; uint32_t btnEpoch = 0; uint32_t key = 0; bool hadBad = false; uint32_t zlogs = 0; uint64_t zFrame = 0; Img im; uint32_t sum = 0; uint64_t fsum = 0, checked = 0, born = 0; uint32_t addr = 0, w = 0, h = 0, fmtN = 0, bytes = 0, bh = 1, layers = 1, layerBytes = 0; VkFormat vk = VK_FORMAT_UNDEFINED; bool ok = false, bad = false, arr = false; };
 std::map<uint32_t, FileTex> g_filetex;
 std::map<uint32_t, uint32_t> g_ft_bad_fmt;
 uint64_t g_ft_made = 0, g_ft_bytes = 0, g_ft_redone = 0, g_ft_failed = 0, g_ft_nomem = 0;
@@ -670,6 +705,46 @@ static void dump_font_atlases() {
 }
 bool upload_file_texture(FileTex& f, bool first) {
     TexFmt tf; if (!tex_format(f.fmtN, &tf)) return false;
+    uint32_t keyTint = 0;      // patch 303
+    // patch 295: the game's button pictures (A B X Y, L R ZL ZR, + -) are cells of one 1024x1024 BC7 picture.  That one picture is decoded here (btnicons.cpp) so the cells can be
+    // painted over with Xbox / PlayStation ones, and handed to Vulkan as plain RGBA8.  The choice is made when the texture is first made and kept (the image's format cannot change later):
+    // a picture whose button area matches the fingerprint, or is still empty, takes this road; every other BC7 picture is untouched.
+    std::vector<uint8_t> bcLin; int btnState = 0; bool rgba = false; uint32_t btnEp = 0;
+    if ((tf.vk == VK_FORMAT_BC7_UNORM_BLOCK || tf.vk == VK_FORMAT_BC7_SRGB_BLOCK) && f.w == 1024 && f.h == 1024 && f.layers == 1 && !f.arr && (first || f.rgba)) {
+        // patch 297: every 1024x1024 BC7 picture takes this road (there is only one in the game that is drawn), and each time it is made again the button area is looked at again:
+        // the game may not have filled the memory in yet when the picture is first made.
+        if (!M.readable(f.addr, f.bytes)) { if (f.rgba) return false; }
+        else {
+            f.rgba = true; bcLin.resize((size_t)256 * 256 * 16);
+            auto untile = [&](uint32_t bh0) {
+                uint32_t gw0 = gobs_wide(256, 16); const uint8_t* src0 = M.base + f.addr;
+                for (uint32_t y = 0; y < 256; y++) {
+                    uint32_t rowBase = (y / (8 * bh0)) * bh0 * 512 * gw0 + ((y % (8 * bh0)) / 8) * 512;
+                    for (uint32_t x = 0; x < 256; x++) { uint32_t xb = x * 16; memcpy(&bcLin[((size_t)y * 256 + x) * 16], src0 + rowBase + (xb / 64) * bh0 * 512 + gob_offset(xb, y), 16); }
+                }
+            };
+            const uint32_t tryBh[6] = {f.bh, 16, 8, 4, 2, 1}; uint32_t usedBh = f.bh; int st0 = 0;
+            for (int k = 0; k < 6; k++) {
+                if (k && tryBh[k] == f.bh) continue;
+                untile(tryBh[k]); btnState = btn_classify(bcLin.data()); if (k == 0) st0 = btnState; usedBh = tryBh[k];
+                if (btnState == 1 || (k == 0 && btnState == 2)) break;
+            }
+            if (btnState != 1 && usedBh != f.bh) { untile(f.bh); btnState = st0; usedBh = f.bh; }
+            if (btnState != f.btnPrev) {
+                f.btnPrev = btnState;
+                host_log("gpu: patch 297: 1024x1024 BC7 picture %08x at %08x (block height %u, used %u): %s", f.key, f.addr, f.bh, usedBh, btnState == 1 ? "the button picture font: its symbols are swapped for Xbox / PlayStation ones when needed" : btnState == 2 ? "button area still empty (the game has not filled it in yet)" : "button area does not match the button picture font");
+                static int nrow = 0;
+                if (btnState == 0 && nrow++ < 3) {      // a fingerprint of every block row, so it can be compared with the game's own file offline (no picture data is written, only hashes)
+                    std::string hs; char t[12];
+                    for (uint32_t y = 0; y < 256; y++) { uint32_t h = 2166136261u; const uint8_t* q = &bcLin[(size_t)y * 4096]; for (uint32_t i = 0; i < 4096; i++) h = (h ^ q[i]) * 16777619u; snprintf(t, sizeof t, "%08x ", h); hs += t; }
+                    host_log("gpu: patch 297: row hashes of %08x: %s", f.key, hs.c_str());
+                }
+            }
+            rgba = f.rgba;
+        }
+    }
+    if (first && (f.fmtN == 77 || f.fmtN == 78)) { static int nb7 = 0; if (nb7++ < 80) host_log("gpu: patch 296: BC7 picture made: key %08x at %08x, %ux%u, %u layer(s), frame %llu", f.key, f.addr, f.w, f.h, f.layers, (unsigned long long)g_frame_no); }
+    if (rgba) { btnEp = btn_epoch(); tf = {tf.vk == VK_FORMAT_BC7_SRGB_BLOCK ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 4}; }
     uint32_t wB = (f.w + tf.bw - 1) / tf.bw, hB = (f.h + tf.bh - 1) / tf.bh;
     uint32_t dst = tf.astc ? f.w * f.h * 4 : wB * hB * tf.bytes;
     std::vector<uint8_t> blocks; if (tf.astc) blocks.resize((size_t)wB * hB * 16);
@@ -679,13 +754,27 @@ bool upload_file_texture(FileTex& f, bool first) {
     for (uint32_t layer = 0; layer < f.layers; layer++) {          // array textures keep their layers one after another
         const uint8_t* src = M.base + f.addr + (size_t)layer * f.layerBytes;
         uint8_t* lp = p + (size_t)layer * dst;
-        for (uint32_t y = 0; y < hB; y++) {
+        if (rgba) { btn_decode_bc7(bcLin.data(), f.w, f.h, lp); if (btnState == 1) btn_apply(lp, f.w, f.h); }
+        for (uint32_t y = 0; y < (rgba ? 0u : hB); y++) {
             uint32_t rowBase = (y / (8 * bh)) * bh * 512 * gw + ((y % (8 * bh)) / 8) * 512;
             uint8_t* d = (tf.astc ? blocks.data() : lp) + (size_t)y * wB * tf.bytes;
             for (uint32_t x = 0; x < wB; x++) {
                 uint32_t xb = x * tf.bytes;
                 memcpy(d + xb, src + rowBase + (xb / 64) * bh * 512 + gob_offset(xb, y), tf.bytes);
             }
+        }
+        if (!tf.astc && !rgba && tf.vk == VK_FORMAT_BC4_UNORM_BLOCK && f.arr && f.layers == 63 && f.w == 1024 && f.h == 1024 && layer == 60) {
+            // patch 299: the game's text font keeps its own button symbols (the ones in "A Confirm", "L Delete / R Copy", "Y + R") in layer 60 of this array: the symbol cells are rewritten here
+            const int st = btn_font_classify(lp);
+            if (st) { f.btnArr = true; btnEp = btn_epoch(); btn_font_apply(lp); }
+            if (st != f.btnPrev || (st && f.btnEpoch != btnEp)) { f.btnPrev = st; host_log("gpu: patch 299: text font %08x, layer 60: %s (showing %d: 0 game, 1 Xbox, 2 PlayStation)", f.key, st ? "the button symbols were found" : "not the button symbols (not touched)", st ? btn_shown() : 0); }
+        }
+        if (!tf.astc && !rgba && !f.arr && f.layers == 1 && f.w == f.h && (f.w == 84 || f.w == 48) && (tf.vk == VK_FORMAT_BC5_UNORM_BLOCK || tf.vk == VK_FORMAT_R8G8_UNORM)) {
+            // patch 300: the game's small key pictures ("Y + R", "L Delete / R Copy", the back "B", + and -) are found by a fingerprint and their symbol is redrawn
+            uint64_t hs = 0; const bool bc5 = tf.vk == VK_FORMAT_BC5_UNORM_BLOCK; const int role = btn_key_role(lp, (int)f.w, (int)f.h, bc5, &hs);
+            static int nkey = 0, nunk = 0; static std::set<uint64_t> keySaid;
+            if (role) { f.btnArr = true; btnEp = btn_epoch(); btn_key_apply(lp, (int)f.w, (int)f.h, bc5, role); keyTint = btn_key_tint(role); if (nkey < 60 && keySaid.insert(hs ^ btn_epoch()).second) { nkey++; host_log("gpu: patch 300: key picture %08x %ux%u (role %d, fingerprint %016llx): showing %d (0 game, 1 Xbox, 2 PlayStation)", f.key, f.w, f.h, role - 1, (unsigned long long)hs, btn_shown()); } }
+            else if (nunk < 60 && keySaid.insert(hs).second) { nunk++; host_log("gpu: patch 300: picture %08x %ux%u vk%d is not one of the key pictures (fingerprint %016llx)", f.key, f.w, f.h, (int)tf.vk, (unsigned long long)hs); }
         }
         if (tf.astc) {
             uint32_t first = ~0u, zero = 0, bad = astc_decode_image(blocks.data(), f.w, f.h, (int)tf.bw, (int)tf.bh, lp, &first, &zero);
@@ -724,7 +813,7 @@ bool upload_file_texture(FileTex& f, bool first) {
             if (!mont.empty() && nimg < 4) { nimg++; char nm[96]; snprintf(nm, sizeof nm, "screenshots/atlas_%08x_layers0to%u.png", f.addr, shown - 1); write_png_half(nm, mont.data(), cols * 1024, rows * 1024); zip_screenshots(); }
         }
     }
-    if ((first || g_force_dump) && !tf.astc) tex_dump(f, tf, p);
+    if ((first || g_force_dump) && !tf.astc && !rgba) tex_dump(f, tf, p);
     end_rendering();
     VkCommandBuffer cb = gfx_frame_cb();
     if (first) {
@@ -747,7 +836,7 @@ bool upload_file_texture(FileTex& f, bool first) {
     VkBufferImageCopy bc = {}; bc.bufferOffset = off; bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, f.layers}; bc.imageExtent = {f.w, f.h, 1};
     vkCmdCopyBufferToImage(cb, slots[cur].buf, f.im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
     image_barrier(cb, f.im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    f.im.drawn = true; f.im.isFile = true;
+    f.im.drawn = true; f.im.isFile = true; f.btnEpoch = btnEp; f.im.tint = keyTint;
     return true;
 }
 // The picture for a texture the game made from a file (a key from the texture pool), or null when we cannot show it yet.
@@ -764,10 +853,11 @@ Img* get_file_texture(uint32_t key) {
         if (f.ok && f.checked != g_frame_no) {     // patch 277: this used to stop 1200 frames after the texture was made, so when a level was entered again and the game wrote that level's pictures into the same memory we kept showing the old ones. Now it looks every frame, for as long as the texture is used.
             f.checked = g_frame_no;
             bool rd = M.readable(f.addr, f.bytes);
+            const bool btnOld = rd && (f.rgba || f.btnArr) && f.btnEpoch != btn_epoch();      // patch 295: the Buttons option (or the pad) changed: paint the symbols again
             uint32_t sum = rd ? texture_checksum(f) : f.sum;
             bool full = rd && (g_frame_no + f.key) % 240 == 0;      // and every few seconds every word is compared too, since the quick look at 512 words can miss a change in one corner of a picture
             uint64_t fs = full ? texture_fullsum(f) : f.fsum;
-            if ((sum != f.sum || (full && fs != f.fsum)) && upload_file_texture(f, false)) {
+            if ((sum != f.sum || (full && fs != f.fsum) || btnOld) && upload_file_texture(f, false)) {
                 if (g_frame_no >= f.born + 1200) { static int nlate = 0; if (nlate++ < 80) host_log("gpu: patch 277: texture %08x (%ux%u at %08x) was rewritten by the game %llu frames after it was made: decoded again (frame %llu)", f.key, f.w, f.h, f.addr, (unsigned long long)(g_frame_no - f.born), (unsigned long long)g_frame_no); }
                 f.sum = sum; f.fsum = rd ? texture_fullsum(f) : f.fsum; g_ft_redone++;
             }
@@ -883,6 +973,30 @@ void atlas_base_sync(Img& rt, uint32_t atlasId) {
     rt.fresh = false; rt.drawn = true; g_atlas_sum = sum; g_atlas_done = true; g_atlas_img = rt.img;
     static int nlog; if (nlog++ < 12) host_log("gpu: patch 215: the block atlas %08x was filled from the game's memory at %08x (frame %llu, %u sampled words with data%s)", atlasId, aa, (unsigned long long)g_frame_no, nz, renewed ? ", new image" : "");
 }
+// patch 306: the smaller levels of a render-scale picture (a plain 2:1 average each), made just before a pass that draws it into a smaller picture reads it - the game's own blur and
+// half-size passes expect to take a 1280x720 picture, and reading a picture several times bigger with a few taps would skip most of its pixels (noise and smears).
+void build_mips(Img& im) {
+    end_rendering();
+    VkCommandBuffer cb = gfx_frame_cb();
+    image_barrier(cb, im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);      // every level, drawn level 0 included, is now a copy source
+    auto level_to = [&](uint32_t level, VkImageLayout from, VkImageLayout to, VkAccessFlags2 srcA, VkAccessFlags2 dstA) {
+        VkImageMemoryBarrier2 b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; b.srcAccessMask = srcA; b.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; b.dstAccessMask = dstA;
+        b.oldLayout = from; b.newLayout = to; b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; b.image = im.img;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+        VkDependencyInfo d = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; d.imageMemoryBarrierCount = 1; d.pImageMemoryBarriers = &b; vkCmdPipelineBarrier2(cb, &d);
+    };
+    for (uint32_t l = 1; l < im.mips; l++) {
+        level_to(l, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_2_TRANSFER_READ_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkImageBlit b = {};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l - 1, 0, 1}; b.srcOffsets[1] = {(int32_t)std::max(1u, im.w >> (l - 1)), (int32_t)std::max(1u, im.h >> (l - 1)), 1};
+        b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1}; b.dstOffsets[1] = {(int32_t)std::max(1u, im.w >> l), (int32_t)std::max(1u, im.h >> l), 1};
+        vkCmdBlitImage(cb, im.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+        level_to(l, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    }
+    im.mipDirty = false;
+    static int nm; if (nm++ < 5) host_log("gpu: patch 306: smaller levels made for a %ux%u render-scale picture (%u levels)", im.w, im.h, im.mips);
+}
 bool begin_rendering() {
     if (S.rendering) return true;
     VkCommandBuffer cb = gfx_frame_cb();
@@ -896,7 +1010,7 @@ bool begin_rendering() {
         image_barrier(cb, *im, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
         ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO; ca[i].imageView = im->view; ca[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         ca[i].loadOp = im->fresh ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD; ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        ca[i].clearValue.color = {{0, 0, 0, 0}}; im->fresh = false; im->drawn = true;
+        ca[i].clearValue.color = {{0, 0, 0, 0}}; im->fresh = false; im->drawn = true; if (im->k > 1) im->mipDirty = true;
         w = im->w; h = im->h;
     }
     if (S.rt[4].id) {
@@ -938,7 +1052,7 @@ Img* feedback_copy(Img& src, uint32_t key) {
     Img& c = g_fb_copies[key];
     if (!c.img || c.w != src.w || c.h != src.h || c.fmt != src.fmt) {
         if (c.img) { vkDeviceWaitIdle(C->dev); vkDestroyImageView(C->dev, c.view, nullptr); for (auto& sv : c.swzViews) vkDestroyImageView(C->dev, sv.second, nullptr); vkDestroyImage(C->dev, c.img, nullptr); vkFreeMemory(C->dev, c.mem, nullptr); c = Img(); }
-        c.w = src.w; c.h = src.h; c.fmt = src.fmt; c.nvnFmt = src.nvnFmt; c.depth = src.depth;
+        c.w = src.w; c.h = src.h; c.gw = src.gw; c.gh = src.gh; c.k = src.k; c.fmt = src.fmt; c.nvnFmt = src.nvnFmt; c.depth = src.depth;
         VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = c.fmt; ci.extent = {c.w, c.h, 1}; ci.mipLevels = 1; ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -999,7 +1113,7 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
                 SKIP(0);
             }
     }
-    g_dump_draw = (false && S.nrt && is_atlas_ref(S.rt[0]) && count == 6 && g_frame_no < 3000) || (g_trace_on && S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720 && getenv("NSMBUD_DEBUG")) ||   /* patch 261: while a frame is being traced (F6), every picture the scene draws are written out */ (S.fs == 0x9b912700u && (count == 537 || count == 249 || count == 1038)) || (S.fs == 0x9b919888u && count == 585)
+    g_dump_draw = (false && S.nrt && is_atlas_ref(S.rt[0]) && count == 6 && g_frame_no < 3000) || (g_trace_on && S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720) ||   /* patch 261: while a frame is being traced (F6), every picture the scene draws are written out */ (S.fs == 0x9b912700u && (count == 537 || count == 249 || count == 1038)) || (S.fs == 0x9b919888u && count == 585)
         || (g_trace_on && ((!S.blend.enable && S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720 && count >= 30 && count <= 2000) || S.vs == 0xbaccd7a8u));   // patch 197: in a traced frame the pictures of the level objects' textures are written too (the blocks' atlas)
     if (S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720 && (g_sw_collect || g_sw_hide)) {
         const uint64_t key = ((uint64_t)S.vs * 1000003ull) ^ ((uint64_t)S.fs << 20) ^ ((uint64_t)count * 7919ull) ^ ((uint64_t)instances << 44);
@@ -1009,7 +1123,7 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
     auto tSh = std::chrono::steady_clock::now();
     ShaderMod* vs = get_shader(S.vs); ShaderMod* fs = get_shader(S.fs);
     g_prof_shader_ms += prof_since(tSh);
-    if (!vs || !fs) { SKIP(1); }
+    if (!vs || !fs) { static int ns307; if (g_trace_on || ns307++ < 30) host_log("gpu: patch 307: draw skipped, no translated shader: vertex %08x%s fragment %08x%s, into %08x (%ux%u), %u indices", S.vs, vs ? "" : " (missing)", S.fs, fs ? "" : " (missing)", S.rt[0].id, S.rt[0].w, S.rt[0].h, count); SKIP(1); }
     if (S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720) g_big_draws++;      // patch 225: only the 1280x720 scene pictures count (the last copy into the big output picture does not)
     if ((g_glow_var == 2 && S.fs == 0x90b0f800u) || (g_glow_var == 3 && S.fs == 0x90b510b0u) || (g_shine_off && S.fs == 0x90b62700u)) { SKIP(1); }
     // textures that are really render targets drawn earlier: move them to the sampling layout before the pass starts
@@ -1034,6 +1148,7 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
             if (S.rt[4].id == tex) isTarget = true;
             if (isTarget) { static std::set<uint64_t> seen2; static int nl2 = 0; if (nl2 < 40 && seen2.insert(((uint64_t)tex << 8) | (uint64_t)(stage * 16 + t)).second) { nl2++; host_log("gpu: feedback: a draw into %08x (%ux%u), shaders %08x %08x, stage %d slot %u samples texture %08x which is also being drawn into: a copy is read instead", S.rt[0].id, S.rt[0].w, S.rt[0].h, S.vs, S.fs, stage, t, tex); } { auto fit = g_imgs.find(tex); if (fit != g_imgs.end()) { Img* fc = feedback_copy(fit->second, tex); if (fc) { sampled[stage][t] = fc; g_prof_rt_samples++; continue; } } } continue; }                       // reading what is being drawn into is not allowed: keep the white stand-in
             Img* im = &it->second;
+            if (im->k > 1 && im->mips > 1 && !isTarget && stage == 1 && S.nrt && S.rt[0].w < im->gw && (im->mipDirty || im->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)) { if (im->mipDirty) build_mips(*im); }      // patch 306: this pass draws smaller than the picture it reads
             if (im->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
                 end_rendering();
                 image_barrier(gfx_frame_cb(), *im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -1079,10 +1194,11 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
             if (si) snprintf(q, sizeof q, "[%c%u %08x %ux%u %s%s vk%d smp %x swz %x @%08x] ", stage ? 'f' : 'v', t, key, si->w, si->h, si->isFile ? "file" : "target", si->isArray ? " array" : "", (int)si->fmt, nvn_pool_sampler(h >> 20), S.texSwz[stage][tex_binding(t)] & 0xffff, [&]() -> uint32_t { auto it = g_filetex.find(key); return it != g_filetex.end() ? it->second.addr : 0u; }());   // patch 198: the guest address of a file texture, to see which ones share memory with a render target else snprintf(q, sizeof q, "[%c%u %08x STAND-IN] ", stage ? 'f' : 'v', t, key);
             if (strlen(tx) + strlen(q) < sizeof tx) strcat(tx, q); }
         host_log("gpu: trace draw %u: into %08x (%ux%u) shaders %08x %08x mode %u count %u x%u viewport %d %d %d %d blend %u (src %u dst %u eq %u) depth %u/%u/%u cull %u front %u a2c %u alpha %u/%.3f offset %u cmask %u nrt %u | %s", g_trace_n, S.rt[0].id, S.rt[0].w, S.rt[0].h, S.vs, S.fs, mode, count, instances, S.vp[0], S.vp[1], S.vp[2], S.vp[3], S.blend.enable, (unsigned)S.blend.srcRGB, (unsigned)S.blend.dstRGB, (unsigned)S.blend.eqRGB, (unsigned)S.depth.test, (unsigned)S.depth.write, (unsigned)S.depth.func, (unsigned)S.ras.cull, (unsigned)S.ras.front, (unsigned)S.blend.a2c, (unsigned)S.blend.alphaFunc, S.blend.alphaRef, (unsigned)S.ras.offEn, (unsigned)S.blend.mask, (unsigned)S.nrt, tx[0] ? tx : "(no textures)");
-        static uint32_t s_tri_dump = 0, s_obj_dump = 0; if (g_trace_n == 0) { s_tri_dump = 0; s_obj_dump = 0; }
+        static uint32_t s_tri_dump = 0, s_obj_dump = 0, s_big_dump = 0; if (g_trace_n == 0) { s_tri_dump = 0; s_obj_dump = 0; s_big_dump = 0; }
+        const bool bigDump = count >= 2000 && instances == 1 && S.nrt && s_big_dump < 24;      // patch 307: the big scene meshes (the smeared background of the world 2 castle): their uniforms too
         bool objDump = ((!S.blend.enable || S.vs == 0xbaccd7a8u) && S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720 && instances == 1 && count >= 36 && count <= 2000 && s_obj_dump < 60) || (S.nrt && S.rt[0].w == 2048 && S.rt[0].h == 512 && instances == 1 && count >= 6 && count <= 2000 && s_obj_dump < 60);   // patch 196: the level objects (blocks, bricks): their uniforms before and after a block is hit
-        if (objDump || (instances > 1 && g_trace_dump < 14) || S.vs == 0x9b925460u || S.vs == 0x9c3ad4e0u || S.vs == 0x9c3aea10u || S.vs == 0x9c3b25b8u || (count == 3 && S.nrt && S.rt[0].w >= 100 && s_tri_dump < 24 && (S.rt[0].w * 3u < 1280u * 2u || S.vp[2] < (int)S.rt[0].w || g_trace_n >= 40))) {      // instanced draws (text and icons) and the full screen triangles of the blur and composite passes: the numbers the game gave
-            if (objDump) s_obj_dump++; else if (S.vs == 0x9b925460u || S.vs == 0x9c3ad4e0u || S.vs == 0x9c3aea10u || S.vs == 0x9c3b25b8u) {} else if (instances > 1) g_trace_dump++; else s_tri_dump++;
+        if (objDump || bigDump || (instances > 1 && g_trace_dump < 14) || S.vs == 0x9b925460u || S.vs == 0x9c3ad4e0u || S.vs == 0x9c3aea10u || S.vs == 0x9c3b25b8u || (count == 3 && S.nrt && S.rt[0].w >= 100 && s_tri_dump < 24 && (S.rt[0].w * 3u < 1280u * 2u || S.vp[2] < (int)S.rt[0].w || g_trace_n >= 40))) {      // instanced draws (text and icons) and the full screen triangles of the blur and composite passes: the numbers the game gave
+            if (objDump) s_obj_dump++; else if (S.vs == 0x9b925460u || S.vs == 0x9c3ad4e0u || S.vs == 0x9c3aea10u || S.vs == 0x9c3b25b8u) {} else if (bigDump) s_big_dump++; else if (instances > 1) g_trace_dump++; else s_tri_dump++;
             auto dumpf = [&](const char* what, uint32_t a, uint32_t sz) {
                 std::string o; char t[40]; uint32_t n = std::min<uint32_t>(sz / 4, 420);
                 if (!a || !M.readable(a, n * 4)) { host_log("gpu: trace draw %u: %s unreadable", g_trace_n, what); return; }
@@ -1138,6 +1254,10 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
     VkBuffer vbufs[17]; VkDeviceSize voffs[17]; bool used[16] = {};
     for (uint32_t k = 0; k < 16; k++) if (S.at[k].fmt) used[S.at[k].stream & 15] = true;
     uint32_t nbinds = 0; uint32_t bindIdx[17];
+    if (g_trace_on && count >= 2000 && S.nrt && g_trace_n > 0) { static int n307a; if (n307a++ < 40) {      // patch 307: which attributes the vertex shader of a big mesh reads, and where the game says they are
+        std::string o; char t[80];
+        for (uint32_t k = 0; k < 16; k++) if (vs->sh.inputs >> k & 1) { if (S.at[k].fmt) snprintf(t, sizeof t, "a%u=format %u stream %u offset %u; ", k, (unsigned)S.at[k].fmt, (unsigned)(S.at[k].stream & 15), (unsigned)S.at[k].offset); else snprintf(t, sizeof t, "a%u=NOT SET; ", k); o += t; }
+        host_log("gpu: patch 307: trace draw %u (shaders %08x %08x, %u indices, index range %u..%u, base vertex %d): the vertex shader reads: %s", g_trace_n - 1, S.vs, S.fs, count, minIndex, maxIndex, (int)baseVertex, o.c_str()); } }
     int64_t gl = indexed ? (int64_t)minIndex + baseVertex : (int64_t)first;       // first and last vertex (in the game's buffer) that the draw reads
     int64_t gh = indexed ? (int64_t)maxIndex + baseVertex : (int64_t)first + count - 1;
     if (gl < 0) gl = 0;
@@ -1156,6 +1276,10 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
           memcpy(p, src, (size_t)need); uint64_t h1 = chk_hash(src, cb), h2 = chk_hash(p, cb); g_chk_copies++;
           if (h0 != h1 || h0 != h2) { g_chk_torn++; if (g_chk_lines++ < 80) host_log("gpu: patch 276: TORN vertex copy at draw %u (trace draw %d, frame %llu): address %08x, %u bytes, shaders %08x %08x - the game was writing it while we read it", g_draw_idx, g_trace_on ? (int)g_trace_n - 1 : -1, (unsigned long long)g_frame_no, vb.addr + srcOff, cb, S.vs, S.fs); }
           if (g_chk.size() < 20000) g_chk.push_back({(uint32_t)(vb.addr + srcOff), cb, g_trace_on ? g_trace_n - 1 : 0xffffffffu, (uint32_t)S.vs, h0, 1}); }
+        if (g_trace_on && count >= 2000 && S.nrt && st.stride && st.stride <= 128 && g_trace_n > 0) { static int n307b; if (n307b++ < 80) {      // patch 307: the first vertices of every stream of a big mesh, as raw bytes
+            std::string o; char t[16];
+            for (uint32_t v = 0; v < 3 && (uint64_t)(v + 1) * st.stride <= need; v++) { o += " |"; for (uint32_t i = 0; i < st.stride; i++) { snprintf(t, sizeof t, "%s%02x", (i & 3) ? "" : " ", p[(size_t)v * st.stride + i]); o += t; } }
+            host_log("gpu: patch 307: trace draw %u: stream %u stride %u divisor %u, %u vertices, first vertices as bytes:%s", g_trace_n - 1, b, st.stride, (unsigned)st.divisor, (uint32_t)(gh - gl + 1), o.c_str()); } }
         if (g_trace_on && (S.vs == 0xd223f260u || S.vs == 0xd2231260u) && st.stride <= 128) {      // patch 263: what the game gives the sky wisp and cloud vertex shaders
             static int nw = 0; if (nw++ < 24) {
                 std::string o; char t[64];
@@ -1207,7 +1331,14 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
       if (unset && seenUnset.size() < 80 && seenUnset.insert(S.vs).second) host_log("gpu: patch 267: vertex shader %08x reads attributes the game never set (mask %04x): they read the dummy value", S.vs, unset); }
 
     // ---- pipeline
+    // patch 303: a key picture's symbol is white on black; its colour comes from the blend: source colour x the blend constant (the picture's brightness is the symbol), plus what was behind x (1 - alpha)
+    uint32_t tintRGB = 0;
+    for (uint32_t t = 0; t < TEX_BINDINGS; t++) if (fs->sh.tex >> t & 1) { Img* ti = sampled[1][t]; if (ti && ti->tint) tintRGB = ti->tint; }
+    for (uint32_t t = 0; t < TEX_BINDINGS; t++) { Img* ti = (fs->sh.tex >> t & 1) ? sampled[1][t] : nullptr; g_pipeTexK[t] = ti && ti->k > 1 ? ti->k : 1u; }      // patch 305
+    const uint8_t savedSrc = S.blend.srcRGB;
+    if (tintRGB && S.blend.enable && S.blend.srcRGB == 5 && S.blend.dstRGB == 6 && S.blend.eqRGB == 1) S.blend.srcRGB = 16; else tintRGB = 0;
     VkPipeline pipe = get_pipeline(vs, fs, quads ? 4 : mode, S.vs, S.fs);
+    S.blend.srcRGB = savedSrc;
     if (!pipe) { SKIP(7); }
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 
@@ -1317,8 +1448,9 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
 
     // ---- dynamic state and the draw itself
     // a negative height turns the picture over, so everything is stored the way the game expects (and the winding order stays as the game gave it)
-    VkViewport v = {(float)S.vp[0], (float)(S.vp[1] + S.vp[3]), (float)S.vp[2], -(float)S.vp[3], 0.0f, 1.0f};
-    VkRect2D sc = {{S.sc[0], S.sc[1]}, {(uint32_t)std::max(S.sc[2], 1), (uint32_t)std::max(S.sc[3], 1)}};
+    const uint32_t pk = pass_k();      // patch 305: the game thinks it draws into its own size; the picture is pk times bigger
+    VkViewport v = {(float)S.vp[0] * pk, (float)(S.vp[1] + S.vp[3]) * pk, (float)S.vp[2] * pk, -(float)S.vp[3] * pk, 0.0f, 1.0f};
+    VkRect2D sc = {{S.sc[0] * (int32_t)pk, S.sc[1] * (int32_t)pk}, {(uint32_t)std::max(S.sc[2], 1) * pk, (uint32_t)std::max(S.sc[3], 1) * pk}};
     if (sc.offset.x < 0) { sc.extent.width += sc.offset.x; sc.offset.x = 0; }
     if (sc.offset.y < 0) { sc.extent.height += sc.offset.y; sc.offset.y = 0; }
     if (g_diag_on && g_diag_n < 40 && S.nrt && (uint64_t)S.rt[0].w * S.rt[0].h >= 150000 && g_diag_budget[S.rt[0].id]++ < 2) {
@@ -1354,7 +1486,9 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
         host_log("gpu: diag draw %u: first vertex attribute %s| vertex uniform 0 (addr %08x size %u) %s| vertex uniform 1 (addr %08x size %u) %s| fragment uniform 0 (addr %08x size %u) %s",
             g_diag_n, vb0, S.ubo[0][0].addr, S.ubo[0][0].size, u0, S.ubo[0][1].addr, S.ubo[0][1].size, u1, S.ubo[1][0].addr, S.ubo[1][0].size, fu0);
     }
-    vkCmdSetViewport(cb, 0, 1, &v); vkCmdSetScissor(cb, 0, 1, &sc); vkCmdSetBlendConstants(cb, S.bc);
+    float bcv[4] = {S.bc[0], S.bc[1], S.bc[2], S.bc[3]};
+    if (tintRGB) { bcv[0] = ((tintRGB >> 16) & 255) / 255.f; bcv[1] = ((tintRGB >> 8) & 255) / 255.f; bcv[2] = (tintRGB & 255) / 255.f; static int nt; if (nt++ < 6) host_log("gpu: patch 303: a key picture is drawn with its colour %06x", tintRGB); }
+    vkCmdSetViewport(cb, 0, 1, &v); vkCmdSetScissor(cb, 0, 1, &sc); vkCmdSetBlendConstants(cb, bcv);
     vkCmdSetDepthBias(cb, S.pu, 0.0f, S.pf); vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_BIT, S.stRef[0]); vkCmdSetStencilReference(cb, VK_STENCIL_FACE_BACK_BIT, S.stRef[1]);
     if (haveIdx) {
         vkCmdBindIndexBuffer(cb, sl.buf, ioff, itype);
@@ -1706,7 +1840,7 @@ void preview_update(Img* src, uint32_t id) {
     if (total < g_preview_min_draws) return;
     if (total >= g_scene_best) { g_scene_best = total; g_scene_id = id; }
     if (id != g_scene_id) return;
-    GpuImageRef r; r.id = 0xfffffff1u; r.w = g_preview_min_w < 1280 ? src->w : 1280; r.h = g_preview_min_w < 1280 ? src->h : 720; r.fmt = 37;
+    GpuImageRef r; r.id = 0xfffffff1u; r.w = g_preview_min_w < 1280 ? src->gw : 1280; r.h = g_preview_min_w < 1280 ? src->gh : 720; r.fmt = 37;
     Img* pv = get_image(r); if (!pv) return;
     g_preview = pv;
     VkCommandBuffer cb = gfx_frame_cb();
@@ -1955,7 +2089,7 @@ bool gpu_record_present(void* commandBuffer, void* dstImage, uint32_t dstW, uint
     bool usePreview = g_gpu_prefer_preview && !g_show_window_only && g_preview && g_preview->drawn && g_frame_no <= g_preview_frame + 10;
     Img* shownp = usePreview ? g_preview : &im;
     if (!usePreview && !g_hold_off) {      // patch 224: keep a copy of every picture that was really drawn; a frame that drew nothing into the big scene pictures shows the copy again
-        GpuImageRef hr; hr.id = 0xfffffff2u; hr.w = im.w; hr.h = im.h; hr.fmt = im.nvnFmt;
+        GpuImageRef hr; hr.id = 0xfffffff2u; hr.w = im.gw; hr.h = im.gh; hr.fmt = im.nvnFmt;
         Img* hold = get_image(hr);
         if (hold && hold->w == im.w && hold->h == im.h && hold->fmt == im.fmt) {
             bool brown = g_ph_ph >= 4 && g_ph_ph * 20 >= g_ph_used;      // patch 227: a frame that still samples the game's 4x4 placeholder for even a twentieth of its textures is a half-loaded frame (the flat brown or grey flash); normal frames sample none
@@ -1997,7 +2131,8 @@ bool gpu_record_present(void* commandBuffer, void* dstImage, uint32_t dstW, uint
     bool flipY = g_gpu_flip_y;   // pictures are stored the way the game expects them: turned over only when F8 is pressed
     b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; b.srcOffsets[1] = {(int32_t)shown.w, (int32_t)shown.h, 1};
     if (!usePreview && g_crop[2] > 0 && g_crop[3] > 0) {   // the game asked for only part of its picture to be shown
-        int32_t cx = std::max(0, g_crop[0]), cy = std::max(0, g_crop[1]), cw = std::min(g_crop[2], (int32_t)shown.w - cx), ch = std::min(g_crop[3], (int32_t)shown.h - cy);
+        const int32_t ck = (int32_t)std::max(1u, shown.k);      // patch 305: the crop is in the game's pixels
+        int32_t cx = std::max(0, g_crop[0] * ck), cy = std::max(0, g_crop[1] * ck), cw = std::min(g_crop[2] * ck, (int32_t)shown.w - cx), ch = std::min(g_crop[3] * ck, (int32_t)shown.h - cy);
         if (cw > 0 && ch > 0) { b.srcOffsets[0] = {cx, cy, 0}; b.srcOffsets[1] = {cx + cw, cy + ch, 1}; }
     }
     {   // patch 283: the scalers (Options screen).  They only look at the finished picture; if one cannot run, the plain blit below is used as before.

@@ -1,0 +1,6 @@
+Controller button pictures (patches 295 - 304)
+
+Kenney "Input Prompts" 1.5 - Xbox pictures (LT, RT, LB, RB, Menu, View) - Creative Commons CC0 (public domain dedication).  Thanks to Kenney, www.kenney.nl.
+bcdec.h (runtime\bcdec.h) - BC7 picture decoder by Sergii "iOrange" Kudlai, https://github.com/iOrange/bcdec - MIT licence or Unlicense (public domain), the licence text is at the end of the file.
+PlayStation pictures (L1, R1, L2, R2, Options, Create): drawn for this project.
+The round A / B / X / Y buttons (black, coloured symbols, both Xbox and PlayStation) are drawn by this project's own code (runtime\btnglyph.h).

@@ -4,6 +4,9 @@ NSMBUD - PC INSTALL
 This installer builds the game for your PC from YOUR OWN copy of the game.
 Nothing is downloaded and nothing leaves your computer. No game files are included here.
 
+STATUS
+  Worlds 1 and 2 have been played from start to finish and work as intended. Later worlds are still being worked on, so expect some bugs there.
+
 WHAT YOU NEED
   - Windows 10 or 11, 64-bit
   - A graphics card (or integrated graphics) whose driver supports Vulkan 1.3. Keep your graphics driver up to date.
@@ -40,7 +43,7 @@ CONTROLS
   Esc = pause: it presses the game's + button (so the game pauses itself) and opens a menu: volume, return to the game, OPTIONS, restart or exit.
   (Restart goes back to your last save. Your settings are remembered.)
   ON A PAD: press the - button (Back / Select / Share) to open the menu. D-pad or left stick moves, A or B picks, X or Y goes back.
-  OPTIONS: fullscreen on/off, the resolution (every resolution your monitor supports) and anti-aliasing on/off (smooths jagged edges; on is normal). Changes happen straight away and are remembered in options.ini.
+  OPTIONS: fullscreen on/off, the resolution (every resolution your monitor supports) and anti-aliasing on/off (smooths jagged edges; on is normal). RENDER SCALE: makes the game draw its picture 2, 3, 4 or 6 times bigger before it is shown, so edges and distant things are really sharper (it costs graphics memory and speed; 1x is the normal size; a change takes effect the next time the game starts). UPSCALER: how the picture is enlarged when your window is bigger than the game picture - Standard (plain stretch), Sharp, or AMD FSR 1.0 (the default). SHARPNESS: how hard the FSR sharpening works - Soft, Normal or Sharp. BUTTONS: the pictures the game shows for its buttons - Auto (Xbox or PlayStation pictures when that kind of pad is in use, the game's own otherwise), Xbox, PlayStation, or Switch (the game's own). Changes happen straight away and are remembered in options.ini.
   When the window is bigger than the game's own picture, AMD FSR 1.0 scales it up so it stays sharp instead of blurry (it is on automatically).
   Your choices are saved in options.ini next to the game (in the bin folder); delete that file to go back to the defaults.
   F6 = if something looks wrong, press F6 at that moment (it saves what the game was drawing), then press Esc and choose Exit game.

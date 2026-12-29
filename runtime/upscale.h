@@ -11,6 +11,12 @@ int  upscale_mode();
 bool upscale_aa();                 // patch 292: edge anti-aliasing (a pass over the game picture before the scaler); on by default
 void upscale_set_aa(bool on);
 void upscale_set_mode(int m);
+int  upscale_sharp();              // patch 301: how hard FSR's sharpening pass works: 0 soft, 1 normal, 2 sharp
+void upscale_set_sharp(int v);
+int  upscale_render_scale();        // patch 305: the Render scale the player chose (1, 2, 3, 4 or 6): the game's 720p / 1080p pictures are made this many times bigger; read once, when the game starts drawing
+void upscale_set_render_scale(int v);
+void upscale_note_render_active(int active, int wanted);   // gpu_vk.cpp: what the renderer settled on
+int  upscale_render_active(int* wanted);      // the scale in use (0 until the game has started drawing); *wanted = what the player had chosen at that moment
 const char* upscale_name(int m);
 // true when the chosen scaler (or the anti-aliasing) will really run for this picture (the scaler does nothing when the window picture is not bigger than the game picture)
 bool upscale_will_run(uint32_t outW, uint32_t outH, uint32_t srcW, uint32_t srcH);

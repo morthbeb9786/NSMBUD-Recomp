@@ -3,6 +3,7 @@ rem Lift-Game.bat - translates the game to C++ again (needed after a patch that 
 rem Run it from the x64 Native Tools Command Prompt for VS.  First time builds the translator (a few minutes), then lifts (about 10 seconds).
 rem Then run Build-Game.bat (a full rebuild).
 rem This PC sometimes crashes programs at random, so both steps are repeated up to 5 times.
+setlocal
 cd /d "%~dp0"
 if not exist runtime\gpu_vk.cpp cd /d "%~dp0.."
 set TRIES=0

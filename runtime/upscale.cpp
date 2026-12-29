@@ -10,6 +10,7 @@
 
 namespace {
 std::atomic<bool> g_aa{true};              // patch 292: edge anti-aliasing (aa.comp), on by default; options.ini "aa=" and the Options screen change it
+std::atomic<int> g_sharp{1};            // patch 301: 0 soft (1 stop), 1 normal (0.2 stops: AMD's suggested start), 2 sharp (0 stops: the most RCAS gives)
 std::atomic<int> g_mode{SCALER_FSR1};      // patch 284: AMD FSR 1.0 is the normal picture; options.ini can change it
 
 struct Tgt { VkImage img = nullptr; VkImageView view = nullptr; VkDeviceMemory mem = nullptr; uint32_t w = 0, h = 0; };
@@ -147,6 +148,13 @@ void easu_con(uint32_t c[16], float inW, float inH, float texW, float texH, floa
 }  // namespace
 
 int upscale_mode() { return g_mode.load(); }
+namespace { std::atomic<int> g_rscale{1}, g_rActive{0}, g_rWanted{0}; }
+int upscale_render_scale() { return g_rscale.load(); }
+void upscale_set_render_scale(int v) { static const int ok[5] = {1, 2, 3, 4, 6}; int best = 1; for (int o : ok) if (o <= v) best = o; g_rscale = best; }
+int upscale_render_active(int* wanted) { if (wanted) *wanted = g_rWanted.load(); return g_rActive.load(); }
+void upscale_note_render_active(int active, int wanted) { g_rActive = active; g_rWanted = wanted; }
+int upscale_sharp() { return g_sharp.load(); }
+void upscale_set_sharp(int v) { g_sharp = std::max(0, std::min(2, v)); }
 void upscale_set_mode(int m) { if (m < 0 || m >= SCALER_COUNT) m = SCALER_STANDARD; g_mode = m; }
 const char* upscale_name(int m) {
     switch (m) { case SCALER_SHARP: return "SHARP"; case SCALER_FSR1: return "AMD FSR 1.0"; default: return "STANDARD"; }
@@ -216,7 +224,7 @@ bool upscale_record(void* cbp, void* srcViewp, uint32_t texW, uint32_t texH, int
         bar(cb, S.a.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, CS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         bar(cb, S.b.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
         uint32_t rc[20] = {};
-        { float sharp = std::exp2(-0.2f); rc[0] = f2u(sharp); /* rc[1] is the packed-half copy; the 32-bit shader does not read it */ }
+        { static const float stops[3] = {1.0f, 0.2f, 0.0f}; float sharp = std::exp2(-stops[g_sharp.load()]); rc[0] = f2u(sharp); /* rc[1] is the packed-half copy; the 32-bit shader does not read it */ }
         rc[16] = w; rc[17] = h;
         write_set(S.sets[f][1], S.a.view, S.b.view);
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, S.pRcas);

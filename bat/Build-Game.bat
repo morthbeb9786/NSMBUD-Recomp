@@ -1,8 +1,10 @@
 @echo off
 rem Build-Game.bat - compiles the translated game with clang + Ninja.
 rem Run it from the Developer Command Prompt for VS, after "lift" has filled the out folder.
+setlocal
 cd /d "%~dp0"
 if not exist runtime\gpu_vk.cpp cd /d "%~dp0.."
+if exist patch.txt for /f "usebackq delims=" %%P in ("patch.txt") do echo Running patch %%P
 if not exist logs mkdir logs
 if exist "C:\Program Files\LLVM\bin\clang++.exe" set "PATH=%PATH%;C:\Program Files\LLVM\bin"
 clang++ --version >nul 2>nul

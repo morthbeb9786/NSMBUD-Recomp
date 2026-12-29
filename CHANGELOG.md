@@ -1,0 +1,25 @@
+# Changelog
+
+## v0.7.0
+
+Worlds 1 and 2 now play from start to finish and work as intended.
+
+**Fixed**
+- World 2: the background at the end of the castle (airship, sky and dunes) smeared and showed leftovers of the castle. The game loads different shaders into the same memory in different levels, and the recompilation kept using the first one it saw. It now notices when a shader changes. This should also clean up small glitches in other levels.
+- A rare crash in the stall report (a diagnostic that runs every few seconds) while the game was starting new threads.
+
+**Added**
+- Controller button pictures. The game shows Xbox or PlayStation buttons to match the pad you are using (Auto), or you can pick Xbox, PlayStation or the game's own Switch pictures in Options. The A / B / X / Y buttons are black and round with a coloured symbol.
+- Options screen: upscaler (Standard, Sharp, AMD FSR 1.0), FSR sharpness, render scale (1x, 2x, 3x, 4x, 6x: the game draws a bigger picture so edges and distant things are really sharper; it costs graphics memory and speed) and buttons. All the text is one size so it fits next to the button pictures.
+- Smaller levels of detail are made for render-scale pictures so a scaled picture shown smaller still looks clean.
+
+**Defaults** (a new install, or after deleting `options.ini`): buttons Auto, upscaler AMD FSR 1.0, sharpness Normal, anti-aliasing on, render scale 1x.
+
+**Known issues**
+- One screen effect used by some levels is not drawn yet.
+- Worlds 3 and later have not been played through yet.
+- The Android and MediaTek reports (issue 1) are not solved.
+
+## v0.6.3
+
+Earlier release.

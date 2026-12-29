@@ -249,13 +249,37 @@ struct Xl {
         iface.push_back(v);
         return v;
     }
+    // patch 305 (render scale): the game's big pictures may be made larger than it asked for.  Shaders keep seeing the size the game chose:
+    // the pixel position is multiplied by spec constant 2 (1 / scale of the picture being drawn into) and a picture's size by spec constant 3 + its texture number (1 / scale of the picture bound there).
+    // Both default to 1, so with the scale at 1x nothing changes.
+    uint32_t texScale(int idx) {
+        const std::string key = "tscale" + std::to_string(idx); const bool fresh = !m.memo.count(key);
+        uint32_t c = m.memoize(key, m.types, OpSpecConstant, true, tf, {0x3f800000u});
+        if (fresh) Mod::put(m.ann, OpDecorate, {c, 1, (uint32_t)(3 + idx)});
+        return c;
+    }
+    uint32_t gameSize(uint32_t sz, uint32_t tuv2, int idx) {
+        const uint32_t sc = texScale(idx), half = cf(0.5f); uint32_t part[2];
+        for (uint32_t i = 0; i < 2; i++) {
+            uint32_t f = emit(OpConvertUToF, tf, {emit(OpCompositeExtract, tu, {sz, i})});
+            part[i] = emit(OpConvertFToU, tu, {emit(OpFAdd, tf, {emit(OpFMul, tf, {f, sc}), half})});
+        }
+        return emit(OpCompositeConstruct, tuv2, {part[0], part[1]});
+    }
     // read one 32-bit component of a guest input attribute as float bits (uint)
     uint32_t loadAttr(uint32_t addr, int mode) {
         if (addr >= 0x70 && addr <= 0x7c) {
             if (stage != Stage::Fragment) UNSUP("read of position in vertex stage");
             if (!fragCoordIn) fragCoordIn = builtinVar(SC_Input, 15, tv4f);
             uint32_t p = emit(OpAccessChain, ptr(SC_Input, tf), {fragCoordIn, cu((addr - 0x70) / 4)});
-            return U(emit(OpLoad, tf, {p}));
+            uint32_t fv = emit(OpLoad, tf, {p});
+            if (addr < 0x78) {      // x and y: back to the picture size the game chose (patch 305)
+                const bool fresh = !m.memo.count("fscale");
+                uint32_t ss = m.memoize("fscale", m.types, OpSpecConstant, true, tf, {0x3f800000u});
+                if (fresh) Mod::put(m.ann, OpDecorate, {ss, 1, 2});
+                fv = emit(OpFMul, tf, {fv, ss});
+            }
+            return U(fv);
         }
         if ((addr == 0x2fc || addr == 0x2f8) && stage == Stage::Vertex) {
             uint32_t& var = addr == 0x2fc ? vtxIdVar : instIdVar;
@@ -768,7 +792,7 @@ void Xl::xl(const Insn& in) {
         if (aoffi) {
             needImgQuery = true;
             uint32_t tuv2 = m.memoize("vu2", m.types, OpTypeVector, false, 0, {tu, 2});
-            uint32_t sz = emit(103, tuv2, {emit(100, tImg(false), {img}), cu(0)});
+            uint32_t sz = gameSize(emit(103, tuv2, {emit(100, tImg(false), {img}), cu(0)}), tuv2, tex);
             uint32_t off = rdU(rb);
             uint32_t ox = emit(OpBitFieldSExtract, tu, {off, cu(0), cu(4)});
             uint32_t oy = emit(OpBitFieldSExtract, tu, {off, cu(4), cu(4)});
@@ -971,7 +995,7 @@ void Xl::xl(const Insn& in) {
             uint32_t sampled = texVar(tex, false);
             uint32_t img = emit(OpLoad, tImgSampled(false), {sampled});
             uint32_t tuv2 = m.memoize("vu2", m.types, OpTypeVector, false, 0, {tu, 2});
-            uint32_t sz = emit(103, tuv2, {emit(100, tImg(false), {img}), cu(0)});
+            uint32_t sz = gameSize(emit(103, tuv2, {emit(100, tImg(false), {img}), cu(0)}), tuv2, tex);
             for (int i = 0; i < 4; i++) if (mask >> i & 1) {
                 uint32_t val = i < 2 ? emit(OpCompositeExtract, tu, {sz, (uint32_t)i}) : cu(1);
                 wrU(rd + k++, val);

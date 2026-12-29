@@ -30,6 +30,7 @@ copy /y tools\SDL2.dll "%DEP%\" >nul
 copy /y licenses\SDL2-LICENSE.txt "%DEP%\licenses\" >nul
 copy /y licenses\SDL2-README-SDL.txt "%DEP%\licenses\" >nul
 copy /y licenses\FidelityFX-FSR-LICENSE.txt "%DEP%\licenses\" >nul
+copy /y licenses\Buttons-third-party.txt "%DEP%\licenses\" >nul
 rem hactool: only the program and its licence text. The folder it came in also holds key files, which must never be copied.
 set "HACT="
 if exist "tools\hactool.exe" set "HACT=tools"

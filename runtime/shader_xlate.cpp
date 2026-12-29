@@ -2,9 +2,16 @@
 #include "shader_xlate.h"
 #include "mxspv.h"
 #include <map>
+#include <set>
+#include <string>
 #include <chrono>
 
 static std::map<uint32_t, XlatedShader> g_shaders;
+// patch 313: the game loads different shaders into the same memory in different levels, so the same control address can later hold another shader.
+// Each (control address, code address) pair gets its own id: the first uses the control address itself, later ones a number from 0x00100000 up.
+static std::map<std::pair<uint32_t, uint32_t>, uint32_t> g_vid;
+static std::map<uint32_t, uint32_t> g_real_ctl, g_fp;
+static uint32_t g_next_vid = 0x00100000u;
 static uint32_t g_ok = 0, g_bad = 0;
 
 bool g_xlate_all = false;
@@ -53,7 +60,8 @@ static void translate_now(uint32_t ctl, XlatedShader& s) {
     }
     if (info.uses_global_memory) {   // the control section and whatever follows the code may hold the shader's own constant data: keep a copy to study
         char fn2[96]; snprintf(fn2, sizeof fn2, "logs/xlate/ctl%08x_control.bin", ctl);
-        if (recomp_readable(ctl, 0x400)) if (FILE* f = fopen(fn2, "wb")) { fwrite(HP(ctl), 1, 0x400, f); fclose(f); }
+        uint32_t rc = g_real_ctl.count(ctl) ? g_real_ctl[ctl] : ctl;
+        if (recomp_readable(rc, 0x400)) if (FILE* f = fopen(fn2, "wb")) { fwrite(HP(rc), 1, 0x400, f); fclose(f); }
         snprintf(fn2, sizeof fn2, "logs/xlate/ctl%08x_after.bin", ctl);
         if (recomp_readable(lo + size, 0x1000)) if (FILE* f = fopen(fn2, "wb")) { fwrite(HP(lo + size), 1, 0x1000, f); fclose(f); }
     }
@@ -83,11 +91,20 @@ void shader_program_set(Ctx* c) {
     for (uint32_t i = 0; i < cnt && i < 6; i++) {
         uint32_t lo = RD32(arr + 16 * i), hi = RD32(arr + 16 * i + 4), ctl = RD32(arr + 16 * i + 8);
         if (!ctl || !lo || hi != 0) continue;
-        list.push_back(ctl); g_program_shaders[c->r[0]].push_back(ctl);
-        auto ins = g_shaders.emplace(ctl, XlatedShader());
+        uint32_t id = ctl;
+        { auto key = std::make_pair(ctl, lo);
+          uint32_t fp = 2166136261u; if (recomp_readable(lo, 0x200)) for (uint32_t o = 0; o < 0x200; o += 4) fp = (fp ^ RD32(lo + o)) * 16777619u;   // what the shader memory holds right now
+          auto vi = g_vid.find(key);
+          bool same = vi != g_vid.end() && g_fp[vi->second] == fp;
+          if (same) id = vi->second;
+          else { bool used = false; for (auto& kv : g_vid) if (kv.first.first == ctl) { used = true; break; }
+                 if (used) { id = g_next_vid++; static int nn; if (nn++ < 24) host_log("[shader] patch 313: control address %08x now holds another shader (code at %08x), giving it id %08x", ctl, lo, id); }
+                 g_vid[key] = id; g_real_ctl[id] = ctl; g_fp[id] = fp; } }
+        list.push_back(id); g_program_shaders[c->r[0]].push_back(id);
+        auto ins = g_shaders.emplace(id, XlatedShader());
         if (!ins.second) continue;
         ins.first->second.code = lo;
-        if (g_xlate_all) translate_now(ctl, ins.first->second);
+        if (g_xlate_all) translate_now(id, ins.first->second);
     }
 }
 

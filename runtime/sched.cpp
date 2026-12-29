@@ -187,8 +187,9 @@ const char* ev_describe(void* p);
 void ev_dump_similar(uint32_t init_lr); uint32_t ev_init_lr(void* p); void job_ring_dump();
 void sched_dump() {   // diagnostics only: read without the lock
     static const char* st[] = {"ready", "running", "blocked", "finished"};
-    for (GThread* t : g_threads) {
-        if (t->state == TS_FINISHED) continue;
+    for (size_t ti = 0; ti < g_threads.size(); ti++) {   // patch 311: index loop with a null check. The game starts threads while this report runs, and the old range loop read a stale list and crashed the game.
+        GThread* t = g_threads[ti];
+        if (!t || t->state == TS_FINISHED) continue;
         std::string chain;      // return addresses on this thread's guest stack as of its last system call
         const Ctx& lc = t->live ? *t->live : t->ctx;
         { char b[24]; snprintf(b, sizeof b, " [sp %08x]", lc.r[13]); chain += b; }

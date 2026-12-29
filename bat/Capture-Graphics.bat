@@ -5,6 +5,7 @@ rem The log is logs\capture-run.log. It is overwritten on every run and written 
 rem so it is complete even if you stop the game with Ctrl+C or End task.
 rem On screen: red = problems, cyan = status line, yellow = files, green = start-up, grey = graphics calls.
 set GAMEDIR=D:\Work\NSMBUD\GAME\RAW
+setlocal
 cd /d "%~dp0"
 if not exist runtime\gpu_vk.cpp cd /d "%~dp0.."
 if not exist logs mkdir logs

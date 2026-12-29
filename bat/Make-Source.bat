@@ -29,7 +29,7 @@ if errorlevel 8 goto failed
 if exist .cargo robocopy .cargo "%S%\.cargo" %RO% >nul
 if errorlevel 8 goto failed
 for %%f in (Cargo.toml Cargo.lock rust-toolchain.toml CMakeLists.txt README-Player.txt) do if exist %%f copy /y %%f "%S%\" >nul
-for %%f in (README.md LICENSE NOTICE.md) do (
+for %%f in (README.md LICENSE NOTICE.md CHANGELOG.md) do (
   if not exist "publish\%%f" (echo publish\%%f is missing. & goto failed)
   copy /y "publish\%%f" "%S%\" >nul
 )

@@ -5,6 +5,7 @@
 // the game uses that return value, so a stub that returns 0 makes it write to address 0.
 #include "host.h"
 #include "pause_menu.h"
+#include "btnicons.h"
 #include <mutex>
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -37,7 +38,7 @@ static bool pad_state(XPad* out) {
     } }
     if (!g_xget) return false;
     XState st;
-    for (DWORD i = 0; i < 4; i++) if (g_xget(i, &st) == 0) { *out = st.pad; return true; }
+    for (DWORD i = 0; i < 4; i++) if (g_xget(i, &st) == 0) { *out = st.pad; btn_set_pad(PAD_KIND_XBOX); return true; }      // patch 295: the game's button pictures follow the pad
     return false;
 }
 static bool window_has_focus() {
@@ -79,7 +80,7 @@ static HMODULE load_sdl2() {
 }
 static bool sdl_pad(NpadSample* out, bool xinputPresent) {
     static std::mutex mu; std::lock_guard<std::mutex> lk(mu);
-    static bool tried = false, ok = false; static SdlApi A; static void* gc = nullptr; static DWORD lastScan = 0;
+    static bool tried = false, ok = false; static SdlApi A; static void* gc = nullptr; static DWORD lastScan = 0; static int kind = PAD_KIND_NONE;
     if (!tried) {
         tried = true; HMODULE m = load_sdl2();
         if (!m) { host_log("input: no SDL2.dll found: keyboard and Xbox-style pads only (DualShock 4, DualSense and Switch Pro pads need SDL2.dll in the tools folder)"); return false; }
@@ -100,7 +101,7 @@ static bool sdl_pad(NpadSample* out, bool xinputPresent) {
     }
     if (!ok) return false;
     A.PumpEvents(); A.GCUpdate();
-    if (gc && !A.GCAttached(gc)) { host_log("input: the SDL pad was unplugged"); A.GCClose(gc); gc = nullptr; }
+    if (gc && !A.GCAttached(gc)) { host_log("input: the SDL pad was unplugged"); A.GCClose(gc); gc = nullptr; btn_set_sdl_pad(PAD_KIND_NONE); }
     if (!gc) {
         DWORD now = GetTickCount(); if (now - lastScan < 1000) return false; lastScan = now;
         int n = A.NumJoysticks(), pick = -1;
@@ -114,7 +115,10 @@ static bool sdl_pad(NpadSample* out, bool xinputPresent) {
         if (pick < 0) return false;
         gc = A.GCOpen(pick);
         if (!gc) { host_log("input: SDL could not open pad %d: %s", pick, A.GetError()); return false; }
-        const char* nm = A.GCName(gc); host_log("input: SDL pad opened: %s (SDL type %d)", nm ? nm : "?", A.GCTypeForIndex(pick));
+        int ty = A.GCTypeForIndex(pick);
+        // SDL_GameControllerType: 3 PS3, 4 PS4, 7 PS5 = PlayStation; 5 Switch Pro, 11 / 12 / 13 Joy-Cons = Switch; everything else has Xbox-style buttons
+        kind = (ty == 3 || ty == 4 || ty == 7) ? PAD_KIND_PLAYSTATION : (ty == 5 || ty == 11 || ty == 12 || ty == 13) ? PAD_KIND_SWITCH : PAD_KIND_XBOX;
+        const char* nm = A.GCName(gc); host_log("input: SDL pad opened: %s (SDL type %d)", nm ? nm : "?", ty);
     }
     auto btn = [&](int b) { return A.GCButton(gc, b) != 0; };
     uint64_t b = 0;
@@ -123,6 +127,7 @@ static bool sdl_pad(NpadSample* out, bool xinputPresent) {
     if (btn(9)) b |= NB_L; if (btn(10)) b |= NB_R;
     if (btn(11)) b |= NB_UP; if (btn(12)) b |= NB_DOWN; if (btn(13)) b |= NB_LEFT; if (btn(14)) b |= NB_RIGHT;
     if (A.GCAxis(gc, 4) > 12000) b |= NB_ZL;  if (A.GCAxis(gc, 5) > 12000) b |= NB_ZR;                 // the triggers are axes in SDL (a Switch Pro's are buttons that read 0 or full)
+    btn_set_sdl_pad(kind);
     out->buttons = b;
     out->lx = stick_axis(A.GCAxis(gc, 0), 7849); out->ly = -stick_axis(A.GCAxis(gc, 1), 7849);          // SDL's up is negative
     out->rx = stick_axis(A.GCAxis(gc, 2), 8689); out->ry = -stick_axis(A.GCAxis(gc, 3), 8689);

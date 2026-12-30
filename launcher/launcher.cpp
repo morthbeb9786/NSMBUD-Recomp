@@ -455,7 +455,7 @@ static const COLORREF C_RED = RGB(208, 43, 43), C_DKRED = RGB(120, 20, 20), C_YE
                       C_BLUE = RGB(47, 111, 208), C_GRASS = RGB(59, 167, 53), C_GRASS2 = RGB(30, 110, 30),
                       C_BRICK = RGB(200, 76, 12), C_MORTAR = RGB(110, 40, 6), C_INK = RGB(40, 24, 8), C_WHITE = RGB(255, 255, 255);
 static const int CW = 600, CH = 680, GROUND = 560;
-static const wchar_t* const LAUNCHER_VERSION = L"Version: 0.7.6";   // shown top right and bottom left; bump when a release changes
+static const wchar_t* const LAUNCHER_VERSION = L"Version: 0.7.7";   // shown top right and bottom left; bump when a release changes
 static const wchar_t* const GH_API = L"https://api.github.com/repos/morthbeb9786/NSMBUD-Recomp/releases/latest";
 static const wchar_t* const GH_PAGE = L"https://github.com/morthbeb9786/NSMBUD-Recomp/releases/latest";
 static HFONT g_bold, g_big, g_title, g_small, g_f17, g_f14, g_f40, g_f20b, g_f16b;
@@ -619,7 +619,9 @@ static void drawProgress(HDC dc) {      // a brick-coloured track that fills wit
     ws t = std::to_wstring(g_progress < 0 ? 0 : g_progress > 100 ? 100 : g_progress) + L"%"; RECT tr = r; SelectObject(dc, g_small); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, C_WHITE);
     DrawTextW(dc, t.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
-static ws myVer() { return ws(LAUNCHER_VERSION).substr(9); }      // "Version: 0.7.6" -> "0.7.6"
+static int cmpVer(const ws& a, const ws& b);
+static ws g_instVer;      // patch 343: the version the last update installed (launcher.ini, InstalledVersion): the launcher's own number can lag behind it, and then the screen kept offering UPDATE
+static ws myVer() { ws a = ws(LAUNCHER_VERSION).substr(9); return (!g_instVer.empty() && cmpVer(g_instVer, a) > 0) ? g_instVer : a; }      // "Version: 0.7.7" -> "0.7.7"
 static ws verOf(const ws& tag) { size_t i = 0; while (i < tag.size() && !iswdigit(tag[i])) i++; return tag.substr(i); }
 static void paintAll(HDC dc) {
     sky(dc); hills(dc); drawScene(dc);
@@ -829,7 +831,11 @@ static bool applyUpdateZip(const ws& zip, bool fromOurDownload, ws& err) {
         else if (CopyFileW(nl.c_str(), me.c_str(), FALSE)) g_relaunch = me;
     }
     std::filesystem::remove_all(std::filesystem::path(tmp), ec);
-    if (fromOurDownload) DeleteFileW(zip.c_str());
+    {   // patch 337: the downloaded update file (or one that sits in the game's update folder) is not needed any more: remove it, and the folder when it is empty
+        ws upd = join(gameRoot(), L"update"), zl = lower(zip), ul = lower(upd) + L"\\";
+        if (fromOurDownload || zl.compare(0, ul.size(), ul) == 0) DeleteFileW(zip.c_str());
+        RemoveDirectoryW(upd.c_str());
+    }
     return true;
 }
 static void healShortcut() {      // the desktop shortcut of an older install pointed straight at the game: make it open this launcher instead (only when the shortcut is there)
@@ -960,7 +966,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_INSTALLDONE: {
         setBusy(false); DWORD code = (DWORD)w; const bool upd = g_updating; g_updating = false;
         if (code == 0) {
-            if (upd) { DeleteFileW(join(gameRoot(), L"update.txt").c_str()); DeleteFileW(join(gameRoot(), L"update-files.txt").c_str()); g_pending = false; }
+            if (upd) { { ws pv = pendingVersion(); if (!pv.empty()) { g_instVer = pv; iniSet(L"InstalledVersion", pv); } } DeleteFileW(join(gameRoot(), L"update.txt").c_str()); DeleteFileW(join(gameRoot(), L"update-files.txt").c_str()); g_pending = false; }
             iniSet(L"GameDir", installDir());
             ws made, err;
             const bool inPlace = upd && lower(g_exeDir) == lower(gameRoot());      // an update run from the installed launcher: its new copy is already in place (and "self" may now be the renamed old file)
@@ -989,7 +995,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
     g_exeDir = parentOf(self); g_dir = g_exeDir;
     if (endsWith(g_exeDir, L"\\build")) g_dir = parentOf(g_exeDir);
-    g_ini = join(g_dir, L"launcher.ini");
+    g_ini = join(g_dir, L"launcher.ini"); g_instVer = iniGet(L"InstalledVersion");
     g_root = iniGet(L"InstallDir");
     const bool installedCopy = exists(join(join(g_exeDir, L"bin"), L"nsmbud.exe")) && !iniGet(L"GameDir").empty();   // "Play NSMBUD.exe" inside the game folder
     if (installedCopy && (g_root.empty() || !isDir(g_root))) g_root = parentOf(g_exeDir);

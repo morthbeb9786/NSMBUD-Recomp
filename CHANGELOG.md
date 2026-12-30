@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.7
+
+Build patch 344. Worlds 1 to 7 now play from start to finish and work as intended. This release adds the tilt (gyro) controls.
+
+**Added**
+- **Tilt / gyro.** The tilt platform in *Boarding the Airship* could not be moved at all, because the game was told that no controller has a motion sensor. It now gets one. A PlayStation 4 / 5 or Switch Pro pad tilts it with its own gyro (turn the pad like a steering wheel; keep it still for a second after plugging it in, so it can learn its resting error). You can swap pads while the game runs. On any pad (an Xbox pad has no gyro) the left trigger tilts left and the right trigger tilts right (the right stick works too; the triggers do nothing else in the game), and on the keyboard the `,` and `.` keys (or 1 / 3) do. F7 turns the tilt the other way and F8 flips the gravity sign, in case a platform goes the wrong way (both are remembered in `options.ini`).
+
+**Fixed**
+- Launcher: after an update the downloaded `NSMBUD-Update.zip` (and the empty `update` folder) is removed from the game folder. The launcher also remembers the version an update installed (`InstalledVersion` in `launcher.ini`), so the screen goes to PLAY and stays there even when the launcher's own number is older than the release.
+
 ## v0.7.6
 
 Build patch 335. Worlds 1 to 6 now play from start to finish and work as intended.

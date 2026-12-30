@@ -41,6 +41,9 @@ void save_settings() {
     fprintf(f, "; sharpness (patch 301): how hard the AMD FSR sharpening works: 0 = soft, 1 = normal, 2 = sharp.  The scaler and sharpness are also in the Options screen.\r\n");
     fprintf(f, "; render scale (patch 305): how many times bigger the game draws its picture: 1, 2, 3, 4 or 6.  Takes effect the next time the game starts.  Costs graphics memory and speed.\r\n");
     fprintf(f, "version=6\r\nvolume=%d\r\nfullscreen=%d\r\nwidth=%d\r\nheight=%d\r\naa=%d\r\nscaler=%d\r\nsharpness=%d\r\nrenderscale=%d\r\nbuttons=%d\r\n", g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? 1 : 0, upscale_mode(), upscale_sharp(), upscale_render_scale(), btn_style());
+    fprintf(f, "; tilt (patch 337): platforms that need the controller tilted (Boarding the Airship).  A PlayStation 4 / 5 or Switch Pro pad tilts them with its own gyro; the right stick and the , . keys work on any pad.\r\n");
+    fprintf(f, "; tilt_invert: 1 = turn the other way (F7 in the game).  tilt_gravity: 1 = flip the gravity sign (F8 in the game).  tilt_range: degrees of tilt at full right stick (10 to 90).\r\n");
+    fprintf(f, "tilt_invert=%d\r\ntilt_gravity=%d\r\ntilt_range=%d\r\n", hid_tilt_get(0), hid_tilt_get(1), hid_tilt_get(2));
     fclose(f);
 }
 void set_volume(int v) {
@@ -95,6 +98,9 @@ void menu_init() {
             else if (sscanf(line, "sharpness=%d", &v) == 1) upscale_set_sharp(v);
             else if (sscanf(line, "renderscale=%d", &v) == 1) upscale_set_render_scale(v);
             else if (sscanf(line, "buttons=%d", &v) == 1) btn_set_style(v);
+            else if (sscanf(line, "tilt_invert=%d", &v) == 1) hid_tilt_set(0, v);
+            else if (sscanf(line, "tilt_gravity=%d", &v) == 1) hid_tilt_set(1, v);
+            else if (sscanf(line, "tilt_range=%d", &v) == 1) hid_tilt_set(2, v);
         }
         fclose(f);
         if (version >= 3 && aa >= 0) upscale_set_aa(aa != 0);              // an options.ini from before anti-aliasing existed keeps the new default (on)
@@ -106,6 +112,7 @@ void menu_init() {
              g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? "on" : "off", upscale_name(upscale_mode()), upscale_render_scale(), btn_style());
     if (!have) save_settings();
 }
+void menu_save_settings() { save_settings(); }      // patch 337
 void menu_startup_video(bool* fs, int* w, int* h) { *fs = g_fs; *w = g_resW; *h = g_resH; }
 void menu_note_fullscreen(bool fs) { if (fs == g_fs) return; g_fs = fs; save_settings(); g_ver++; }
 bool menu_is_open() { return g_open.load(); }

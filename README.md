@@ -14,7 +14,7 @@ Currently one title: **title ID `0100EA80032EA000`, base game, version 1.0.0**, 
 
 ## Status
 
-Worlds 1 to 5 have been played from start to finish on the test PCs and work as intended. Later worlds are still being worked through. Expect bugs; reports with the log zip are very welcome. See `CHANGELOG.md` for what changed in each release.
+Worlds 1 to 7 have been played from start to finish on the test PCs and work as intended. Later worlds are still being worked through. Expect bugs; reports with the log zip are very welcome. See `CHANGELOG.md` for what changed in each release.
 
 ## For players
 
@@ -39,6 +39,7 @@ Your saved games and settings are kept, and no game file or `prod.keys` is neede
 **From 0.7.4 on:** open the launcher. When a newer version is out the big button says **UPDATE**: press it, read the message, press OK. It downloads the update, puts it in place and rebuilds. Or press "Update file..." and choose an `NSMBUD-Update.zip` you downloaded yourself (leave it zipped).
 
 In the game: **Esc** (or the **View / -** button on a pad) opens the menu: volume, options, restart, exit. **F11** fullscreen, **F12** screenshot (saved in the `screenshots` folder inside your NSMBUD game folder), **F10** exit.
+Tilt platforms (the lift in *Boarding the Airship*): a PlayStation 4 / 5 or Switch Pro pad tilts them with its gyro (turn the pad like a steering wheel; keep it still for a second after plugging it in); on any pad the left trigger (**LT**) tilts left and the right trigger (**RT**) tilts right (the right stick works too; the triggers do nothing else in the game), and on the keyboard the **,** and **.** keys (or 1 / 3) do. **F7** turns the other way, **F8** flips the gravity sign if a platform sits tilted while you are level (both are saved).
 Options: fullscreen, resolution, render scale (1x to 6x, a bigger picture drawn inside the game), anti-aliasing, upscaler (plain stretch, sharp, or AMD FSR 1.0, the default), FSR sharpness, and the button pictures (Auto shows Xbox or PlayStation buttons to match the pad you use; or pick Xbox, PlayStation or the game's own Switch pictures). Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
 
 If something breaks, run `Collect-Report.bat` in that folder and send the zip it makes.

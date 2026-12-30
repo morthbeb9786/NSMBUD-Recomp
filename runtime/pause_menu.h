@@ -33,3 +33,8 @@ void menu_startup_video(bool* fullscreen, int* w, int* h);  // what options.ini 
 enum PadMenuBits { PAD_UP = 1, PAD_DOWN = 2, PAD_LEFT = 4, PAD_RIGHT = 8, PAD_CONFIRM = 16, PAD_BACK = 32, PAD_MENU = 64 };
 uint32_t hid_menu_pad();          // imports_hid.cpp: the pad's buttons as menu keys (D-pad or left stick, A/B = confirm, X/Y/+/- = back, - = open the menu); 0 without focus or pad
 uint32_t menu_close_count();      // goes up each time the menu closes
+
+// ---- patch 337: tilt (gyro) settings, kept in options.ini ----
+int  hid_tilt_get(int which);               // imports_hid.cpp: 0 = turning direction flipped, 1 = gravity sign flipped, 2 = degrees of tilt at full right stick
+void hid_tilt_set(int which, int value);
+void menu_save_settings();                  // pause_menu.cpp: writes options.ini now (F7 / F8 call this)

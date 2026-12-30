@@ -5,7 +5,7 @@ This installer builds the game for your PC from YOUR OWN copy of the game.
 No game files are included here, and nothing is downloaded while it installs. When the launcher opens it asks GitHub once which version is the newest (a small request that carries nothing about you); it only downloads an update if you press UPDATE and say OK.
 
 STATUS
-  Worlds 1 to 4 have been played from start to finish and work as intended. Later worlds are still being worked on, so expect some bugs there.
+  Worlds 1 to 5 have been played from start to finish and work as intended. Later worlds are still being worked on, so expect some bugs there.
 
 WHAT YOU NEED
   - Windows 10 or 11, 64-bit
@@ -35,6 +35,9 @@ UPDATING
   The launcher checks GitHub for a newer version each time it opens. When there is one the big button turns orange and says UPDATE.
   Press it, read the message, press OK: it downloads NSMBUD-Update.zip (a small file) from the project's release page, puts the new files in place and
   rebuilds the game on your PC (about 10 to 30 minutes, about 8 GB free while it works). Your saved games and settings are kept, and no game file or prod.keys is needed.
+  Or by hand, with no launcher help (this also works from an older install): download NSMBUD-Update.zip yourself, unzip it, and read "HOW TO UPDATE.txt" inside. In short: drag the
+  files in the update's NSMBUD folder over your own NSMBUD folder (the one with Play NSMBUD.exe in it) and choose "Replace the files". Then open Play NSMBUD.exe, which says
+  "Update ready": press UPDATE.
   "Play anyway" starts the version you have. "What's new" opens the release page. "Update file..." lets you pick an NSMBUD-Update.zip you downloaded yourself (leave it zipped).
   "Repair" asks for your game file and prod.keys again and installs from scratch.
   If you downloaded a new full NSMBUD-Setup.zip instead, unzip it next to your existing NSMBUD folder and open its launcher: it offers "Update install" (no game file needed).
@@ -45,8 +48,7 @@ CONTROLS
   The buttons are matched by position, so a Switch Pro Controller works exactly like the real thing.
   (The older PS3 DualShock 3 is not supported on Windows without extra driver software.) You can resize the window or press F11 for fullscreen:
   the picture keeps its 16:9 shape with black bars on other screen shapes.
-  F11 = fullscreen, F12 = save a picture (you hear a camera click)
-  (pictures go in the "screenshots" folder), F10 = exit straight away.
+  F11 = fullscreen, F12 = save a picture (you hear a camera click; the pictures go in the "screenshots" folder inside your NSMBUD game folder, next to "save" and "logs"), F10 = exit straight away.
   Esc = pause: it presses the game's + button (so the game pauses itself) and opens a menu: volume, return to the game, OPTIONS, restart or exit.
   (Restart goes back to your last save. Your settings are remembered.)
   ON A PAD: press the View button (the - button; Back / Select / Share, and the Share button of Xbox Series pads) to open the menu. D-pad or left stick moves, A or B picks, X or Y goes back. The pad works even when the game window is not the active window; Esc is a keyboard key, so click the game window first if Esc does nothing.

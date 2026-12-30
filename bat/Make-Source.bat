@@ -43,10 +43,12 @@ if defined BAD (echo STOP: the copy contains something that must not be publishe
 for %%i in ("%S%\assets\*.ico") do if /i not "%%~nxi"=="nsmbud.ico" (echo STOP: an icon other than nsmbud.ico is in the copy. & goto failed)
 tar -a -c -f release\NSMBUD-Source.zip -C release NSMBUD-Source
 if errorlevel 1 goto failed
+rem patch 325: the zip holds the whole copy, so the folder is removed. Update-Git.bat unpacks the zip when it needs the files.
+rmdir /s /q "%S%"
 echo.
 echo Done: %CD%\release\NSMBUD-Source.zip
 dir release\NSMBUD-Source.zip | find "NSMBUD-Source.zip"
-echo The unzipped copy is in release\NSMBUD-Source: that folder is what goes into the GitHub repository.
+echo Next: run Update-Git.bat to copy these files into your GitHub folder.
 pause
 exit /b 0
 :failed

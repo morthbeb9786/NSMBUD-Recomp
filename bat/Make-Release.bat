@@ -17,7 +17,9 @@ echo Building the tools (they carry their own runtime so they start on a PC with
 set "RUSTFLAGS=-C target-feature=+crt-static"
 cargo build --release --target-dir target-release >> logs\release.log 2>&1
 if errorlevel 1 goto failed
-if exist release rmdir /s /q release
+if not exist release mkdir release
+if exist "%REL%" rmdir /s /q "%REL%"
+if exist release\NSMBUD-Setup.zip del /q release\NSMBUD-Setup.zip
 mkdir "%DEP%" "%DEP%\assets" "%DEP%\licenses" "%DEP%\source\runtime" "%DEP%\source\third_party"
 for %%f in (prepare analyze lift mkbuild) do copy /y "target-release\release\%%f.exe" "%DEP%\" >nul
 if errorlevel 1 goto failed
@@ -68,6 +70,9 @@ if not defined RC echo (the launcher has no icon: windres did not run)
 echo Making the zip ...
 tar -a -c -f release\NSMBUD-Setup.zip -C release NSMBUD-Setup
 if errorlevel 1 goto failed
+rem patch 325: the zip holds everything, so the folder it was made from (and the icon resource) are removed: release\ is left with just the zips
+rmdir /s /q "%REL%"
+if exist release\launcher.res del /q release\launcher.res
 echo === RELEASE BUILD OK %date% %time% === >> logs\release.log
 echo.
 echo Done: %CD%\release\NSMBUD-Setup.zip

@@ -455,7 +455,7 @@ static const COLORREF C_RED = RGB(208, 43, 43), C_DKRED = RGB(120, 20, 20), C_YE
                       C_BLUE = RGB(47, 111, 208), C_GRASS = RGB(59, 167, 53), C_GRASS2 = RGB(30, 110, 30),
                       C_BRICK = RGB(200, 76, 12), C_MORTAR = RGB(110, 40, 6), C_INK = RGB(40, 24, 8), C_WHITE = RGB(255, 255, 255);
 static const int CW = 600, CH = 680, GROUND = 560;
-static const wchar_t* const LAUNCHER_VERSION = L"Version: 0.7.4";   // shown top right and bottom left; bump when a release changes
+static const wchar_t* const LAUNCHER_VERSION = L"Version: 0.7.6";   // shown top right and bottom left; bump when a release changes
 static const wchar_t* const GH_API = L"https://api.github.com/repos/morthbeb9786/NSMBUD-Recomp/releases/latest";
 static const wchar_t* const GH_PAGE = L"https://github.com/morthbeb9786/NSMBUD-Recomp/releases/latest";
 static HFONT g_bold, g_big, g_title, g_small, g_f17, g_f14, g_f40, g_f20b, g_f16b;
@@ -470,6 +470,8 @@ enum Act { A_NONE = 0, A_CHECK, A_UPDFILE, A_REPAIR, A_CLOSE, A_PLAYANY, A_WHATS
 enum { ID_S1 = 150, ID_S2, ID_S3, ID_S4, ID_UPDATE };
 static int g_mode = 0;
 static bool g_updAvail = false, g_canUpdExisting = false;
+static bool g_pending = false;      // patch 325: update files were copied into the game folder by hand (drag and drop); UPDATE only has to rebuild
+static ws g_pendVer;
 static ws g_updTag, g_updAsset, g_updPage, g_latest;
 static Act g_slot[4] = {A_NONE, A_NONE, A_NONE, A_NONE};
 static ws g_dlPath;
@@ -485,13 +487,14 @@ static const wchar_t* actLabel(int a) {
 }
 static void applyMode() {      // shows the controls that belong to the screen, and hides the rest
     if (!g_wnd) return;
-    const bool play = g_mode == 1, upd = play && g_updAvail, inst = !play, idle = !g_busy;
+    const bool play = g_mode == 1, upd = play && (g_updAvail || g_pending), inst = !play, idle = !g_busy;
     auto show = [](int id, bool on) { HWND c = GetDlgItem(g_wnd, id); if (c) ShowWindow(c, on ? SW_SHOW : SW_HIDE); };
     show(ID_PLAY, idle && play && !upd); show(ID_UPDATE, idle && upd); show(ID_INSTALL, idle && inst);
     for (int id : {ID_GAME, ID_KEYS, ID_BR_GAME, ID_BR_KEYS}) show(id, idle && inst);
     show(ID_LOG, g_busy);
     Act s[4] = {A_NONE, A_NONE, A_NONE, A_NONE};
     if (inst) { s[0] = g_canUpdExisting ? A_UPDEXIST : A_NONE; s[3] = A_CLOSE; }
+    else if (upd && g_pending) { s[0] = A_PLAYANY; s[3] = A_CLOSE; }
     else if (upd) { s[0] = A_PLAYANY; s[1] = A_WHATSNEW; s[2] = A_UPDFILE; s[3] = A_CLOSE; }
     else { s[0] = A_CHECK; s[1] = A_UPDFILE; s[2] = A_REPAIR; s[3] = A_CLOSE; }
     for (int i = 0; i < 4; i++) {
@@ -616,7 +619,7 @@ static void drawProgress(HDC dc) {      // a brick-coloured track that fills wit
     ws t = std::to_wstring(g_progress < 0 ? 0 : g_progress > 100 ? 100 : g_progress) + L"%"; RECT tr = r; SelectObject(dc, g_small); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, C_WHITE);
     DrawTextW(dc, t.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
-static ws myVer() { return ws(LAUNCHER_VERSION).substr(9); }      // "Version: 0.7.4" -> "0.7.4"
+static ws myVer() { return ws(LAUNCHER_VERSION).substr(9); }      // "Version: 0.7.6" -> "0.7.6"
 static ws verOf(const ws& tag) { size_t i = 0; while (i < tag.size() && !iswdigit(tag[i])) i++; return tag.substr(i); }
 static void paintAll(HDC dc) {
     sky(dc); hills(dc); drawScene(dc);
@@ -776,6 +779,20 @@ static bool gameIsRunning() {      // the game program cannot be replaced while 
     HANDLE h = CreateFileW(exe.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_ACCESS_DENIED; CloseHandle(h); return false;
 }
+static ws pendingVersion() {      // patch 325: update.txt in the game folder means "new files are in place, the rebuild has not finished yet"
+    ws t = readAllText(join(gameRoot(), L"update.txt"));
+    return kv(t, L"product") == L"NSMBUD-Update" ? kv(t, L"version") : ws();
+}
+static void trimStaleSource() {      // update-files.txt lists the source files of the update: any other .cpp/.h/.inc left over from an older version could break the build
+    ws list = readAllText(join(gameRoot(), L"update-files.txt")); if (list.empty()) return;
+    ws norm = L"\n"; for (wchar_t c : lower(list)) if (c != L'\r') norm += c; norm += L"\n";
+    ws rt = join(join(toolsDir(), L"source"), L"runtime"); std::error_code ec; std::vector<std::filesystem::path> gone;
+    for (auto& e : std::filesystem::directory_iterator(std::filesystem::path(rt), ec)) {
+        ws x = lower(e.path().extension().wstring()); if (x != L".cpp" && x != L".h" && x != L".inc") continue;
+        if (norm.find(L"\n" + lower(e.path().filename().wstring()) + L"\n") == ws::npos) gone.push_back(e.path());
+    }
+    for (auto& g : gone) std::filesystem::remove(g, ec);
+}
 // Puts the files of an NSMBUD-Update.zip in place (new runtime source, new launcher). The rebuild is started by the caller. Nothing is removed from the install except the old source files.
 static bool applyUpdateZip(const ws& zip, bool fromOurDownload, ws& err) {
     if (!isFile(zip)) { err = L"That file was not found."; return false; }
@@ -790,7 +807,9 @@ static bool applyUpdateZip(const ws& zip, bool fromOurDownload, ws& err) {
         ran = runHidden(qs(ps) + L" -NoProfile -Command \"Expand-Archive -LiteralPath '" + zip + L"' -DestinationPath '" + tmp + L"' -Force\"", 300000, &code);
     }
     if (!ran || code != 0) { err = L"The update file could not be unpacked."; std::filesystem::remove_all(std::filesystem::path(tmp), ec); return false; }
-    ws root = exists(join(tmp, L"update.txt")) ? tmp : join(tmp, L"NSMBUD-Update");
+    ws root;      // the zip holds NSMBUD-Update\NSMBUD\... (a copy of the game folder); older zips held the files directly
+    for (const ws& c : std::initializer_list<ws>{tmp, join(tmp, L"NSMBUD-Update"), join(join(tmp, L"NSMBUD-Update"), L"NSMBUD"), join(tmp, L"NSMBUD")}) if (exists(join(c, L"update.txt"))) { root = c; break; }
+    if (root.empty()) root = tmp;
     ws info = readAllText(join(root, L"update.txt")), ver = kv(info, L"version");
     if (kv(info, L"product") != L"NSMBUD-Update" || ver.empty()) { err = L"That is not an NSMBUD update file (update.txt is missing or wrong)."; std::filesystem::remove_all(std::filesystem::path(tmp), ec); return false; }
     if (!exists(join(join(join(root, L"tools"), L"source"), L"runtime"))) { err = L"The update file holds no game source files."; std::filesystem::remove_all(std::filesystem::path(tmp), ec); return false; }
@@ -800,7 +819,9 @@ static bool applyUpdateZip(const ws& zip, bool fromOurDownload, ws& err) {
     for (auto& e : std::filesystem::directory_iterator(std::filesystem::path(rt), ec)) { ws n = lower(e.path().extension().wstring()); if (n == L".cpp" || n == L".h" || n == L".inc") std::filesystem::remove(e.path(), ec); }
     std::filesystem::copy(std::filesystem::path(join(root, L"tools")), std::filesystem::path(toolsDir()), std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) { err = L"The new files could not be copied: " + fromUtf8(ec.message()); return false; }
-    ws nl = join(root, L"NSMBUD Launcher.exe"), me = join(gameRoot(), L"Play NSMBUD.exe");
+    for (const wchar_t* f : {L"update.txt", L"update-files.txt", L"README.txt"}) if (isFile(join(root, f))) CopyFileW(join(root, f).c_str(), join(gameRoot(), f).c_str(), FALSE);      // update.txt stays until the rebuild has finished, so a failed rebuild can be retried
+    ws nl = join(root, L"Play NSMBUD.exe"), me = join(gameRoot(), L"Play NSMBUD.exe");
+    if (!isFile(nl)) nl = join(root, L"NSMBUD Launcher.exe");
     if (isFile(nl)) {
         ws old = me + L".old"; DeleteFileW(old.c_str());
         wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -825,6 +846,12 @@ static void healShortcut() {      // the desktop shortcut of an older install po
 }
 static void onUpdateClicked() {
     if (g_busy) return;
+    if (g_pending) {      // the new files were copied in by hand: only the rebuild is left
+        if (gameIsRunning()) { setStatus(L"The game is running. Close it first, then press UPDATE."); return; }
+        ws m = L"The new files for version " + g_pendVer + L" are in place.\n\nUPDATE now rebuilds the game on your PC with them (about ten minutes to half an hour; about 8 GB of free space is needed while it works). Your save and settings are kept. Keep this window open until it says Updated.";
+        if (MessageBoxW(g_wnd, m.c_str(), L"Update", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK) return;
+        trimStaleSource(); setTitle(L""); startInstall(true, true); return;
+    }
     if (g_updAsset.empty()) { ShellExecuteW(nullptr, L"open", g_updPage.empty() ? GH_PAGE : g_updPage.c_str(), nullptr, nullptr, SW_SHOWNORMAL); setStatus(L"This release has no NSMBUD-Update.zip. The download page was opened: get the full NSMBUD-Setup.zip there."); return; }
     ws msg = L"Version " + verOf(g_updTag) + L" is ready.\n\nUPDATE downloads NSMBUD-Update.zip (a small file) from the project's GitHub release page:\n" + g_updAsset +
              L"\n\nThen it puts the new files in place and rebuilds the game on your PC (about ten minutes to half an hour; about 8 GB of free space is needed while it works). Your save and settings are kept. Close the game first.\n\nPress OK to download and update, or Cancel.";
@@ -857,7 +884,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         ws k = iniGet(L"KeysFile"); if (k.empty() || !exists(k)) k = findKeys(); SetWindowTextW(g_keys, k.c_str());
         ws e = iniGet(L"GameDir");
         if (!gameFolderOk(e)) { e = installDir(); if (!gameFolderOk(e)) { ws old = L"D:\\Work\\NSMBUD\\GAME\\RAW"; e = gameFolderOk(old) ? old : ws(); } if (!e.empty()) iniSet(L"GameDir", e); }
-        if (g_mode == 1) setStatus(L"Press PLAY to start the game. Checking GitHub for a newer version...");
+        if (g_mode == 1 && g_pending) { setTitle(L"Update ready", RGB(20, 110, 30)); setStatus(L"The new files for version " + g_pendVer + L" are in place. Press UPDATE to rebuild the game with them (10 to 30 minutes). Your saved games are kept. \"Play anyway\" starts the version you have."); }
+        else if (g_mode == 1) setStatus(L"Press PLAY to start the game. Checking GitHub for a newer version...");
         else if (g_canUpdExisting) setStatus(L"The game is already installed here. \"Update install\" rebuilds it with this download and needs no game file or keys. Or choose your game file and prod.keys and press INSTALL to reinstall it.");
         else setStatus(k.empty() ? L"Choose your game file and your prod.keys, then press INSTALL." : L"Choose your game file, then press INSTALL. Your prod.keys was found automatically.");
         applyMode();
@@ -909,6 +937,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0; }
     case WM_UPDCHECK: {
         const int res = (int)w; const bool manual = l != 0;
+        if (g_pending) { applyMode(); return 0; }      // the files for the update are already in place: that comes first
         if (res == 2) { g_updAvail = true; setTitle(L""); setStatus(g_updAsset.empty() ? L"Version " + g_latest + L" is on the release page, but without an update file: use \"What's new\" to open it and download the full NSMBUD-Setup.zip."
                                                                                : L"Press UPDATE to download the small update file and rebuild the game with it. Your saved games are kept. You can still play the version you have with \"Play anyway\"."); }
         else if (res == 1) { g_updAvail = false; if (manual) setStatus(L"You are up to date (version " + myVer() + L")."); else setStatus(L"Press PLAY to start the game. You are up to date (version " + myVer() + L")."); }
@@ -931,9 +960,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_INSTALLDONE: {
         setBusy(false); DWORD code = (DWORD)w; const bool upd = g_updating; g_updating = false;
         if (code == 0) {
+            if (upd) { DeleteFileW(join(gameRoot(), L"update.txt").c_str()); DeleteFileW(join(gameRoot(), L"update-files.txt").c_str()); g_pending = false; }
             iniSet(L"GameDir", installDir());
             ws made, err;
             const bool inPlace = upd && lower(g_exeDir) == lower(gameRoot());      // an update run from the installed launcher: its new copy is already in place (and "self" may now be the renamed old file)
+            if (inPlace) { g_updAvail = false; g_pending = false; g_canUpdExisting = false; g_mode = 1; applyMode(); }      // patch 332: the screen turns into PLAY by itself, whatever happens to the shortcut
             bool copy = inPlace ? true : installLauncherCopy();      // the launcher goes into the game folder first: the desktop shortcut opens that copy
             if (makeShortcut(made, err)) {
                 ws gone; bool del = copy && scheduleSetupDelete(gone);
@@ -941,8 +972,9 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (upd) g_doneMsg = ws(g_relaunch.empty() ? L"Updated! " : L"Updated! The launcher restarts with the new version. ") + note + L"Your saved games were kept. " + (del ? L"The setup folder is being removed. " : L"");
                 else g_doneMsg = L"Installed! " + note + (del ? L"The setup folder is being removed. " : L"");
                 setTitle(upd ? L"All done: updated!" : L"All done!", RGB(20, 110, 30));
-                g_closeCount = 6; SetTimer(h, 2, 1000, nullptr); setStatus(g_doneMsg + L"This window closes in 5 seconds."); }
-            else setStatus(L"Installed, but the desktop shortcut could not be made: " + err);   // left open so the problem can be read
+                if (inPlace && g_relaunch.empty()) setStatus(L"Updated! Your saved games were kept. Press PLAY to start the game.");      // an update run from the installed launcher stays open (when the launcher itself was replaced it restarts instead)
+                else { g_closeCount = 6; SetTimer(h, 2, 1000, nullptr); setStatus(g_doneMsg + L"This window closes in 5 seconds."); } }
+            else setStatus((inPlace ? L"Updated, but the desktop shortcut could not be made: " : L"Installed, but the desktop shortcut could not be made: ") + err + (inPlace ? ws(L" Press PLAY to start the game.") : ws()));   // left open so the problem can be read
         }
         else if (code == 3) setStatus(L"This game file is not the version this recompilation was made for. Use the original game (version 1.0.0), without updates.");
         else { ws which = (l >= 1 && (size_t)l <= g_steps.size()) ? L" (step " + std::to_wstring((int)l) + L": " + g_steps[l - 1].title + L")" : ws(); setTitle(L"That did not finish", RGB(170, 30, 30)); setStatus(L"The " + ws(upd ? L"update" : L"install") + L" did not finish" + which + L". The messages in the black box say why, and are saved in logs\\install.log. This window stays open so you can read them; send that file if you ask for help."); }
@@ -978,7 +1010,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
     }
     g_mode = (installedCopy && lower(cl).find(L"--setup") == ws::npos) ? 1 : 0;
     if (installedCopy) DeleteFileW((ws(self) + L".old").c_str());      // the program an update replaced
-    if (g_mode == 1) healShortcut();
+    if (g_mode == 1) { healShortcut(); g_pendVer = pendingVersion(); g_pending = !g_pendVer.empty(); }
     else g_canUpdExisting = exists(join(join(g_exeDir, L"tools"), L"toolchain")) && exists(join(binDir(), L"nsmbud.exe")) && gameFolderOk(installDir());
     WNDCLASSW wc = {}; wc.lpfnWndProc = proc; wc.hInstance = inst; wc.lpszClassName = L"NsmbudLauncher"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;

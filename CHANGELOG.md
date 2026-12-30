@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.6
+
+Build patch 335. Worlds 1 to 6 now play from start to finish and work as intended.
+
+- The launcher turns into the PLAY screen by itself when an update finishes, without being closed and opened again.
+- F12 pictures are saved in the `screenshots` folder inside your NSMBUD game folder (the README now says so).
+
+**Updating:** from 0.7.0, drag the files of `NSMBUD-Update.zip` over your NSMBUD folder as described in `HOW TO UPDATE.txt`, then open `Play NSMBUD.exe` and press UPDATE. From 0.7.4, just open the launcher and press UPDATE.
+
 ## v0.7.4
 
 Build patch 324. Worlds 1 to 4 now play from start to finish and work as intended.
@@ -14,7 +23,7 @@ Build patch 324. Worlds 1 to 4 now play from start to finish and work as intende
 - The Xbox Series Share button (and the Switch Capture button and the PlayStation touch pad) also open the menu.
 - The first lines of the log now say which version and patch the game was built from.
 
-**Updating from 0.7.0**: unzip the new `NSMBUD-Setup.zip` next to your `NSMBUD` folder, open its launcher and press **Update install** (no game file needed; about 10 to 30 minutes). From then on the launcher's UPDATE button does it.
+**Updating from 0.7.0**: download `NSMBUD-Update.zip`, unzip it and drag the `NSMBUD` folder inside it over your own `NSMBUD` folder (choose "Replace the files"; `HOW TO UPDATE.txt` in the zip says how). Open `Play NSMBUD.exe`: it says "Update ready"; press **UPDATE** (about 10 to 30 minutes, no game file needed). Or unzip the new `NSMBUD-Setup.zip` next to your `NSMBUD` folder and press **Update install** in its launcher. From then on the launcher's UPDATE button does it by itself.
 
 **Known issues**
 - One screen effect used by some levels is not drawn yet.

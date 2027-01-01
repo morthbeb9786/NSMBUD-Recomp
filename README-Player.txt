@@ -5,7 +5,10 @@ This installer builds the game for your PC from YOUR OWN copy of the game.
 No game files are included here, and nothing is downloaded while it installs. When the launcher opens it asks GitHub once which version is the newest (a small request that carries nothing about you); it only downloads an update if you press UPDATE and say OK.
 
 STATUS
-  Worlds 1 to 7 have been played from start to finish and work as intended. Later worlds are still being worked on, so expect some bugs there.
+  Version 1.0.0: the whole game has been played from start to finish and works as intended. Expect the odd bug.
+  HAVE 0.7.7 OR AN EARLIER VERSION INSTALLED? Do not update over it. Copy the folders "save" and "system_mii" out of your NSMBUD folder, delete the whole NSMBUD folder,
+  install 1.0.0 fresh, then copy "save" and "system_mii" back in. Why: the game is translated on your PC when it is installed, and the tools in 0.7.7 and earlier missed 18
+  functions of the game (one is needed in the boss fight of Bowser's castle, 8-43, where the game stopped). The corrected tools only take effect on a fresh install.
 
 WHAT YOU NEED
   - Windows 10 or 11, 64-bit
@@ -40,7 +43,7 @@ UPDATING
   "Update ready": press UPDATE.
   "Play anyway" starts the version you have. "What's new" opens the release page. "Update file..." lets you pick an NSMBUD-Update.zip you downloaded yourself (leave it zipped).
   "Repair" asks for your game file and prod.keys again and installs from scratch.
-  If you downloaded a new full NSMBUD-Setup.zip instead, unzip it next to your existing NSMBUD folder and open its launcher: it offers "Update install" (no game file needed).
+  If you downloaded a new full NSMBUD-Setup.zip instead, unzip it next to your existing NSMBUD folder and open its launcher: it offers "Update install" (no game file needed). (Not from 0.7.7 or earlier: see STATUS at the top, those need a fresh install.)
 
 CONTROLS
   Keyboard and controllers work. Xbox-type pads, PlayStation DualShock 4 / PS4 pads, DualSense (PS5) pads and the
@@ -48,11 +51,11 @@ CONTROLS
   The buttons are matched by position, so a Switch Pro Controller works exactly like the real thing.
   (The older PS3 DualShock 3 is not supported on Windows without extra driver software.) You can resize the window or press F11 for fullscreen:
   the picture keeps its 16:9 shape with black bars on other screen shapes.
-  F11 = fullscreen, F12 = save a picture (you hear a camera click; the pictures go in the "screenshots" folder inside your NSMBUD game folder, next to "save" and "logs"), F10 = exit straight away.
+  F5 = quick save on the world map (one slot; pressing it again overwrites it), F11 = fullscreen, F12 = save a picture (you hear a camera click; the pictures go in the "screenshots" folder inside your NSMBUD game folder, next to "save" and "logs"), F10 = exit straight away.
   Esc = pause: it presses the game's + button (so the game pauses itself) and opens a menu: volume, return to the game, OPTIONS, restart or exit.
   (Restart goes back to your last save. Your settings are remembered.)
   ON A PAD: press the View button (the - button; Back / Select / Share, and the Share button of Xbox Series pads) to open the menu. D-pad or left stick moves, A or B picks, X or Y goes back. The pad works even when the game window is not the active window; Esc is a keyboard key, so click the game window first if Esc does nothing.
-  OPTIONS: fullscreen on/off, the resolution (every resolution your monitor supports) and anti-aliasing on/off (smooths jagged edges; on is normal). RENDER SCALE: makes the game draw its picture 2, 3, 4 or 6 times bigger before it is shown, so edges and distant things are really sharper (it costs graphics memory and speed; 1x is the normal size; a change takes effect the next time the game starts). UPSCALER: how the picture is enlarged when your window is bigger than the game picture - Standard (plain stretch), Sharp, or AMD FSR 1.0 (the default). SHARPNESS: how hard the FSR sharpening works - Soft, Normal or Sharp. BUTTONS: the pictures the game shows for its buttons - Auto (Xbox or PlayStation pictures when that kind of pad is in use, the game's own otherwise), Xbox, PlayStation, or Switch (the game's own). Changes happen straight away and are remembered in options.ini.
+  OPTIONS: fullscreen on/off, the resolution (every resolution your monitor supports) and anti-aliasing on/off (smooths jagged edges; on is normal). UPSCALER: how the picture is enlarged when your window is bigger than the game picture - Standard (plain stretch), Sharp, or AMD FSR 1.0 (the default). SHARPNESS: how hard the FSR sharpening works - Soft, Normal or Sharp. BUTTONS: the pictures the game shows for its buttons - Auto (Xbox or PlayStation pictures when that kind of pad is in use, the game's own otherwise), Xbox, PlayStation, or Switch (the game's own). Changes happen straight away and are remembered in options.ini.
   When the window is bigger than the game's own picture, AMD FSR 1.0 scales it up so it stays sharp instead of blurry (it is on automatically).
   Your choices are saved in options.ini next to the game (in the bin folder); delete that file to go back to the defaults.
   TILT (the tilt platform in "Boarding the Airship" and any other platform you steer by tilting the controller): a PlayStation 4 / PlayStation 5 pad or a Switch Pro Controller

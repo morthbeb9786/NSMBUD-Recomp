@@ -19,7 +19,7 @@ namespace {
 std::atomic<bool> g_open{false};
 std::atomic<int> g_volume{100};          // percent
 std::atomic<int> g_page{0};              // 0 = main page, 1 = Options
-std::atomic<int> g_sel{1};               // main: 0 volume, 1 return, 2 options, 3 restart, 4 exit.  options: 0 fullscreen, 1 resolution, 2 render scale, 3 anti-aliasing, 4 upscaler, 5 sharpness, 6 buttons, 7 back
+std::atomic<int> g_sel{1};               // main: 0 volume, 1 return, 2 options, 3 restart, 4 exit.  options: 0 fullscreen, 1 resolution, 2 anti-aliasing, 3 upscaler, 4 sharpness, 5 buttons, 6 back
 std::atomic<bool> g_drag{false};
 std::atomic<uint32_t> g_ver{1};          // goes up whenever the picture has to be drawn again
 std::atomic<uint32_t> g_closes{0};
@@ -39,8 +39,7 @@ void save_settings() {
     fprintf(f, "; width / height 0 = default (a 1280x720 window, or your desktop resolution in fullscreen).\r\n; aa: 1 = edge anti-aliasing on (normal), 0 = off.\r\n; scaler (not in the menu): 2 = AMD FSR 1.0 (normal), 1 = sharp, 0 = plain stretch - use 0 if the picture ever looks wrong.\r\n");
     fprintf(f, "; buttons (patch 295): 0 = auto (Xbox or PlayStation pictures when that kind of pad is in use), 1 = Xbox, 2 = PlayStation, 3 = the game's own Switch pictures.\r\n");
     fprintf(f, "; sharpness (patch 301): how hard the AMD FSR sharpening works: 0 = soft, 1 = normal, 2 = sharp.  The scaler and sharpness are also in the Options screen.\r\n");
-    fprintf(f, "; render scale (patch 305): how many times bigger the game draws its picture: 1, 2, 3, 4 or 6.  Takes effect the next time the game starts.  Costs graphics memory and speed.\r\n");
-    fprintf(f, "version=6\r\nvolume=%d\r\nfullscreen=%d\r\nwidth=%d\r\nheight=%d\r\naa=%d\r\nscaler=%d\r\nsharpness=%d\r\nrenderscale=%d\r\nbuttons=%d\r\n", g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? 1 : 0, upscale_mode(), upscale_sharp(), upscale_render_scale(), btn_style());
+    fprintf(f, "version=6\r\nvolume=%d\r\nfullscreen=%d\r\nwidth=%d\r\nheight=%d\r\naa=%d\r\nscaler=%d\r\nsharpness=%d\r\nbuttons=%d\r\n", g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? 1 : 0, upscale_mode(), upscale_sharp(), btn_style());
     fprintf(f, "; tilt (patch 337): platforms that need the controller tilted (Boarding the Airship).  A PlayStation 4 / 5 or Switch Pro pad tilts them with its own gyro; the right stick and the , . keys work on any pad.\r\n");
     fprintf(f, "; tilt_invert: 1 = turn the other way (F7 in the game).  tilt_gravity: 1 = flip the gravity sign (F8 in the game).  tilt_range: degrees of tilt at full right stick (10 to 90).\r\n");
     fprintf(f, "tilt_invert=%d\r\ntilt_gravity=%d\r\ntilt_range=%d\r\n", hid_tilt_get(0), hid_tilt_get(1), hid_tilt_get(2));
@@ -63,10 +62,6 @@ void refresh_list() {
 }
 void toggle_fullscreen() { g_fs = !g_fs; display_apply_video(g_fs, g_resW, g_resH); save_settings(); g_ver++; }
 void toggle_aa() { upscale_set_aa(!upscale_aa()); save_settings(); g_ver++; }
-void step_render(int dir) {      // patch 305: 1x 2x 3x 4x 6x; it takes effect the next time the game starts
-    static const int steps[5] = {1, 2, 3, 4, 6}; int cur = 0; for (int i = 0; i < 5; i++) if (steps[i] <= upscale_render_scale()) cur = i;
-    upscale_set_render_scale(steps[((cur + dir) % 5 + 5) % 5]); save_settings(); g_ver++;
-}
 void step_scaler(int dir) { upscale_set_mode(((upscale_mode() + dir) % SCALER_COUNT + SCALER_COUNT) % SCALER_COUNT); save_settings(); g_ver++; }
 void step_sharp(int dir) { upscale_set_sharp(((upscale_sharp() + dir) % 3 + 3) % 3); save_settings(); g_ver++; }
 void step_buttons(int dir) { btn_set_style(((btn_style() + dir) % 4 + 4) % 4); save_settings(); g_ver++; }
@@ -96,7 +91,6 @@ void menu_init() {
             else if (sscanf(line, "aa=%d", &v) == 1) aa = v;
             else if (sscanf(line, "scaler=%d", &v) == 1) scaler = v;
             else if (sscanf(line, "sharpness=%d", &v) == 1) upscale_set_sharp(v);
-            else if (sscanf(line, "renderscale=%d", &v) == 1) upscale_set_render_scale(v);
             else if (sscanf(line, "buttons=%d", &v) == 1) btn_set_style(v);
             else if (sscanf(line, "tilt_invert=%d", &v) == 1) hid_tilt_set(0, v);
             else if (sscanf(line, "tilt_gravity=%d", &v) == 1) hid_tilt_set(1, v);
@@ -108,8 +102,8 @@ void menu_init() {
     }
     if (g_resW <= 0 || g_resH <= 0) g_resW = g_resH = 0;
     audio_out_set_volume(g_volume.load());
-    host_log("menu: settings from %s%s: volume %d%%, fullscreen %d, resolution %dx%d, anti-aliasing %s, picture scaler %s, render scale %dx, buttons %d (Esc opens the menu)", options_path().c_str(), have ? "" : " (not there yet)",
-             g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? "on" : "off", upscale_name(upscale_mode()), upscale_render_scale(), btn_style());
+    host_log("menu: settings from %s%s: volume %d%%, fullscreen %d, resolution %dx%d, anti-aliasing %s, picture scaler %s, buttons %d (Esc opens the menu)", options_path().c_str(), have ? "" : " (not there yet)",
+             g_volume.load(), g_fs ? 1 : 0, g_resW, g_resH, upscale_aa() ? "on" : "off", upscale_name(upscale_mode()), btn_style());
     if (!have) save_settings();
 }
 void menu_save_settings() { save_settings(); }      // patch 337
@@ -123,7 +117,7 @@ bool menu_dragging() { return g_drag.load(); }
 
 int menu_key(unsigned vk) {
     // 0x26 up, 0x28 down, 0x25 left, 0x27 right, 0x0d enter, 0x20 space, 0x1b escape (Windows virtual-key codes)
-    const int page = g_page.load(), sel = g_sel.load(), n = page == 1 ? 8 : 5;
+    const int page = g_page.load(), sel = g_sel.load(), n = page == 1 ? 7 : 5;
     switch (vk) {
         case 0x1b: if (page == 1) { leave_options(); return MENU_NONE; } return MENU_RETURN;
         case 0x26: g_sel = (sel + n - 1) % n; g_ver++; return MENU_NONE;
@@ -131,7 +125,7 @@ int menu_key(unsigned vk) {
         case 0x25: case 0x27: {
             int dir = vk == 0x27 ? 1 : -1;
             if (page == 0) { if (sel == 0) { set_volume(g_volume.load() + 5 * dir); save_settings(); } }
-            else if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(dir); else if (sel == 2) step_render(dir); else if (sel == 3) toggle_aa(); else if (sel == 4) step_scaler(dir); else if (sel == 5) step_sharp(dir); else if (sel == 6) step_buttons(dir);
+            else if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(dir); else if (sel == 2) toggle_aa(); else if (sel == 3) step_scaler(dir); else if (sel == 4) step_sharp(dir); else if (sel == 5) step_buttons(dir);
             return MENU_NONE;
         }
         case 0x0d: case 0x20:
@@ -140,7 +134,7 @@ int menu_key(unsigned vk) {
                 if (sel == 2) { enter_options(); return MENU_NONE; }
                 return sel == 3 ? MENU_RESTART : sel == 4 ? MENU_EXIT : MENU_NONE;
             }
-            if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(1); else if (sel == 2) step_render(1); else if (sel == 3) toggle_aa(); else if (sel == 4) step_scaler(1); else if (sel == 5) step_sharp(1); else if (sel == 6) step_buttons(1); else leave_options();
+            if (sel == 0) toggle_fullscreen(); else if (sel == 1) step_resolution(1); else if (sel == 2) toggle_aa(); else if (sel == 3) step_scaler(1); else if (sel == 4) step_sharp(1); else if (sel == 5) step_buttons(1); else leave_options();
             return MENU_NONE;
     }
     return MENU_NONE;
@@ -165,12 +159,12 @@ bool menu_plus_active() { return GetTickCount64() < g_plus_until.load(); }
 namespace {
 const COLORREF RED_ = RGB(208, 43, 43), YEL_ = RGB(255, 201, 28), BLUE_ = RGB(47, 111, 208), NAVY_ = RGB(20, 36, 88), WHITE_ = RGB(255, 255, 255);
 
-struct Lay { int pw, ph; double s; RECT title, volLabel, volRow, track, btn[4], opt[7], back, hint; };
+struct Lay { int pw, ph; double s; RECT title, volLabel, volRow, track, btn[4], opt[6], back, hint; };
 Lay layout(uint32_t cw, uint32_t ch) {
     double s = ch / 720.0;
     s = std::max(0.6, std::min(3.0, s));
     if (560.0 * s > cw * 0.96) s = std::max(0.4, cw * 0.96 / 560.0);
-    const double panelH = g_page.load() == 1 ? 556.0 : 450.0;      // the Options page has more rows
+    const double panelH = g_page.load() == 1 ? 506.0 : 450.0;      // the Options page has more rows
     if (panelH * s > ch * 0.96) s = std::max(0.4, ch * 0.96 / panelH);
     Lay L; L.s = s; L.pw = (int)(560 * s); L.ph = (int)(panelH * s);
     auto R = [&](double l, double t, double r, double b) { RECT q = {(LONG)(l * s), (LONG)(t * s), (LONG)(r * s), (LONG)(b * s)}; return q; };
@@ -179,9 +173,9 @@ Lay layout(uint32_t cw, uint32_t ch) {
     L.volRow = R(30, 88, 530, 170);
     L.track = R(44, 134, 516, 154);
     for (int i = 0; i < 4; i++) L.btn[i] = R(70, 184 + i * 60, 490, 232 + i * 60);
-    for (int i = 0; i < 7; i++) L.opt[i] = R(30, 86 + i * 50, 530, 86 + i * 50 + 44);
-    L.back = g_page.load() == 1 ? R(70, 448, 490, 494) : R(70, 352, 490, 400);
-    L.hint = g_page.load() == 1 ? R(20, 516, 540, 540) : R(20, 420, 540, 440);
+    for (int i = 0; i < 6; i++) L.opt[i] = R(30, 86 + i * 50, 530, 86 + i * 50 + 44);
+    L.back = g_page.load() == 1 ? R(70, 398, 490, 444) : R(70, 352, 490, 400);
+    L.hint = g_page.load() == 1 ? R(20, 466, 540, 490) : R(20, 420, 540, 440);
     return L;
 }
 bool in(const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
@@ -234,7 +228,7 @@ void render(const Lay& L) {
     // patch 301: one font size for every Options row, the biggest that still lets the longest label + value pair fit side by side
     HFONT optf = nullptr;
     {
-        static const char* worst[][2] = {{"BUTTONS", "AUTO (PLAYSTATION)"}, {"ANTI-ALIASING", "OFF"}, {"RESOLUTION", "7680 x 4320"}, {"SHARPNESS", "NORMAL (FSR ONLY)"}, {"UPSCALER", "AMD FSR 1.0"}, {"FULLSCREEN", "OFF"}, {"RENDER SCALE", "6X (USING 4X)"}};
+        static const char* worst[][2] = {{"BUTTONS", "AUTO (PLAYSTATION)"}, {"ANTI-ALIASING", "OFF"}, {"RESOLUTION", "7680 x 4320"}, {"SHARPNESS", "NORMAL (FSR ONLY)"}, {"UPSCALER", "AMD FSR 1.0"}, {"FULLSCREEN", "OFF"}};
         const int avail = (int)((500 - 6 - 28 - 24) * s);      // row width inside its frame, less the two 14-unit margins and a gap between label and value
         for (int px = (int)(22 * s); px >= 8; px--) {
             HFONT f = font(px, FW_HEAVY, "Arial Black"); HGDIOBJ old = SelectObject(dc, f); bool ok = true;
@@ -278,16 +272,13 @@ void render(const Lay& L) {
         if (ri == 0) snprintf(rv, sizeof rv, "DEFAULT"); else snprintf(rv, sizeof rv, "%d x %d", g_list[(ri - 1) * 2], g_list[(ri - 1) * 2 + 1]);
         option_row(dc, L, L.opt[0], "FULLSCREEN", g_fs ? "ON" : "OFF", sel == 0, optf);
         option_row(dc, L, L.opt[1], "RESOLUTION", rv, sel == 1, optf);
-        { int want = upscale_render_scale(), w0 = 0, act = upscale_render_active(&w0); char rs[40];
-          if (act == 0) snprintf(rs, sizeof rs, "%dX", want); else if (want != w0) snprintf(rs, sizeof rs, "%dX - RESTART", want); else if (act != want) snprintf(rs, sizeof rs, "%dX (USING %dX)", want, act); else snprintf(rs, sizeof rs, "%dX", want);
-          option_row(dc, L, L.opt[2], "RENDER SCALE", rs, sel == 2, optf); }
-        option_row(dc, L, L.opt[3], "ANTI-ALIASING", upscale_aa() ? "ON" : "OFF", sel == 3, optf);
-        option_row(dc, L, L.opt[4], "UPSCALER", upscale_name(upscale_mode()), sel == 4, optf);
+        option_row(dc, L, L.opt[2], "ANTI-ALIASING", upscale_aa() ? "ON" : "OFF", sel == 2, optf);
+        option_row(dc, L, L.opt[3], "UPSCALER", upscale_name(upscale_mode()), sel == 3, optf);
         { static const char* sn[3] = {"SOFT", "NORMAL", "SHARP"}; char sv[40]; snprintf(sv, sizeof sv, "%s%s", sn[std::max(0, std::min(2, upscale_sharp()))], upscale_mode() == SCALER_FSR1 ? "" : " (FSR ONLY)");
-          option_row(dc, L, L.opt[5], "SHARPNESS", sv, sel == 5, optf); }
+          option_row(dc, L, L.opt[4], "SHARPNESS", sv, sel == 4, optf); }
         { int bs = btn_style(), sh = btn_shown(); const char* bv = bs == BTN_XBOX ? "XBOX" : bs == BTN_PLAYSTATION ? "PLAYSTATION" : bs == BTN_SWITCH ? "SWITCH" : sh == 1 ? "AUTO (XBOX)" : sh == 2 ? "AUTO (PLAYSTATION)" : "AUTO";
-          option_row(dc, L, L.opt[6], "BUTTONS", bv, sel == 6, optf); }
-        button(dc, L, L.back, "BACK", YEL_, NAVY_, sel == 7, mid);
+          option_row(dc, L, L.opt[5], "BUTTONS", bv, sel == 5, optf); }
+        button(dc, L, L.back, "BACK", YEL_, NAVY_, sel == 6, mid);
         text(dc, "Esc or pad X: back      Up / Down: choose      Left / Right or Enter: change", L.hint, NAVY_, DT_CENTER | DT_VCENTER, small_);
     }
     DeleteObject(big); DeleteObject(mid); DeleteObject(small_); if (optf) DeleteObject(optf);
@@ -328,8 +319,8 @@ int menu_mouse(int event, int x, int y, uint32_t cw, uint32_t ch) {
         if (in(L.volRow, mx, my)) hit = 0;
         for (int i = 0; i < 4; i++) if (in(L.btn[i], mx, my)) hit = i + 1;
     } else {
-        for (int i = 0; i < 7; i++) if (in(L.opt[i], mx, my)) hit = i;
-        if (in(L.back, mx, my)) hit = 7;
+        for (int i = 0; i < 6; i++) if (in(L.opt[i], mx, my)) hit = i;
+        if (in(L.back, mx, my)) hit = 6;
     }
     if (event == 0) { if (hit >= 0 && hit != g_sel.load()) { g_sel = hit; g_ver++; } return MENU_NONE; }
     if (event == 1 && hit >= 0) {
@@ -340,13 +331,13 @@ int menu_mouse(int event, int x, int y, uint32_t cw, uint32_t ch) {
             return hit == 3 ? MENU_RESTART : MENU_EXIT;
         }
         g_sel = hit; g_ver++;
-        if (hit == 7) { leave_options(); return MENU_NONE; }
+        if (hit == 6) { leave_options(); return MENU_NONE; }
         if (hit == 0) { toggle_fullscreen(); return MENU_NONE; }
-        if (hit == 3) { toggle_aa(); return MENU_NONE; }
+        if (hit == 2) { toggle_aa(); return MENU_NONE; }
         const RECT& r = L.opt[hit];
         int dir = mx < r.left + (r.right - r.left) * 3 / 4 ? -1 : 1;     // the left half of the value is "previous", the right half "next"
         if (mx < r.left + (r.right - r.left) / 2) dir = 0;               // the label itself only selects the row
-        if (dir) { if (hit == 2) step_render(dir); else if (hit == 4) step_scaler(dir); else if (hit == 5) step_sharp(dir); else if (hit == 6) step_buttons(dir); else step_resolution(dir); }
+        if (dir) { if (hit == 3) step_scaler(dir); else if (hit == 4) step_sharp(dir); else if (hit == 5) step_buttons(dir); else step_resolution(dir); }
     }
     return MENU_NONE;
 }

@@ -68,7 +68,10 @@ extern uint32_t g_slot_count;
 void import_dispatch(Ctx* c, uint32_t idx);
 static inline uintptr_t host_rbp() { uintptr_t x; __asm__ volatile("movq %%rbp, %0" : "=r"(x)); return x; }
 static inline void set_host_rbp(uintptr_t x) { __asm__ volatile("movq %0, %%rbp" :: "r"(x)); }
+void quicksave_note_call(Ctx* c); void quicksave_note_start(Ctx* c);      // patch 368: imports_fs.cpp
 void call_guest(Ctx* c, uint32_t addr) {
+    if (addr == 0x60826bf4u) quicksave_note_call(c);
+    if (addr == 0x6082a20cu) quicksave_note_start(c);      // patch 368: who asks the game to start a save      // patch 368: the game's save-file job (load, save...): its arguments are noted for the F5 quick save
     if (addr - GUEST_SLOT_BASE < g_slot_count * GUEST_SLOT_SIZE) { import_dispatch(c, (addr - GUEST_SLOT_BASE) / GUEST_SLOT_SIZE); return; }
     uint32_t lo = 0, hi = g_func_count;
     while (lo < hi) {

@@ -150,7 +150,7 @@ void easu_con(uint32_t c[16], float inW, float inH, float texW, float texH, floa
 int upscale_mode() { return g_mode.load(); }
 namespace { std::atomic<int> g_rscale{1}, g_rActive{0}, g_rWanted{0}; }
 int upscale_render_scale() { return g_rscale.load(); }
-void upscale_set_render_scale(int v) { static const int ok[5] = {1, 2, 3, 4, 6}; int best = 1; for (int o : ok) if (o <= v) best = o; g_rscale = best; }
+void upscale_set_render_scale(int v) { (void)v; g_rscale = 1; }      // patch 419: render scale is switched off: whatever options.ini or the menu says, the game draws at its own size (1x)
 int upscale_render_active(int* wanted) { if (wanted) *wanted = g_rWanted.load(); return g_rActive.load(); }
 void upscale_note_render_active(int active, int wanted) { g_rActive = active; g_rWanted = wanted; }
 int upscale_sharp() { return g_sharp.load(); }

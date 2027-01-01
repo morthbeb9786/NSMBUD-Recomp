@@ -230,6 +230,28 @@ fn main() -> Result<()> {
         if info & 0xf == 2 && shn != 0 && val != 0 { let v = if val < BASE { BASE + val } else { val } & !1; if v >= BASE && v <= text_end { starts.insert(v); } }
     }
 
+    // patch 418: functions the four sources above cannot find. Ghidra, which the project's own builds were translated from, lists them; they are only ever
+    // reached through a function pointer (a call through an object's table), so no BL, relocation or unwind entry names them and the translated game had no
+    // function there: the boss fight of castle 8-43 aborted with "call_guest: no function at 0x600c99a0". The list (extra_starts.txt, 252 addresses: every
+    // function of the project's own table that this analysis leaves out) is added when the image is the one it was made from.
+    {
+        const EXTRA: &str = include_str!("extra_starts.txt");
+        const EXTRA_IMAGE_SHA: &str = "c7a0e8f7cbcdfa41712e780652c1ca26958ef2f1cde81918cb753f15b6fba681";
+        let img_sha = format!("{:x}", Sha256::digest(&img));
+        if img_sha == EXTRA_IMAGE_SHA {
+            let mut added = 0usize;
+            for l in EXTRA.lines() {
+                let l = l.trim();
+                if l.is_empty() { continue; }
+                let t = u32::from_str_radix(l.trim_start_matches("0x"), 16).with_context(|| format!("extra_starts.txt: bad address {l}"))?;
+                if t >= BASE && t <= text_end && t % 4 == 0 && starts.insert(t) { added += 1; }
+            }
+            println!("analyze: patch 418: {added} function starts added that only a function pointer reaches");
+        } else {
+            println!("analyze: patch 418: this image is not the one the extra function list was made from, list not used");
+        }
+    }
+
     let mut fcsv = String::from("start,size,name,mode,thunk,ranges\n");
     let v: Vec<u32> = starts.iter().copied().collect();
     for (i, &s) in v.iter().enumerate() {

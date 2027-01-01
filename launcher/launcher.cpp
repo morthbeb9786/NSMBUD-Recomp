@@ -455,7 +455,7 @@ static const COLORREF C_RED = RGB(208, 43, 43), C_DKRED = RGB(120, 20, 20), C_YE
                       C_BLUE = RGB(47, 111, 208), C_GRASS = RGB(59, 167, 53), C_GRASS2 = RGB(30, 110, 30),
                       C_BRICK = RGB(200, 76, 12), C_MORTAR = RGB(110, 40, 6), C_INK = RGB(40, 24, 8), C_WHITE = RGB(255, 255, 255);
 static const int CW = 600, CH = 680, GROUND = 560;
-static const wchar_t* const LAUNCHER_VERSION = L"Version: 0.7.7";   // shown top right and bottom left; bump when a release changes
+static const wchar_t* const LAUNCHER_VERSION = L"Version: 1.0.0";   // shown top right and bottom left; bump when a release changes
 static const wchar_t* const GH_API = L"https://api.github.com/repos/morthbeb9786/NSMBUD-Recomp/releases/latest";
 static const wchar_t* const GH_PAGE = L"https://github.com/morthbeb9786/NSMBUD-Recomp/releases/latest";
 static HFONT g_bold, g_big, g_title, g_small, g_f17, g_f14, g_f40, g_f20b, g_f16b;

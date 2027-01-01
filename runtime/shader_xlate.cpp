@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <cstring>
 #include <chrono>
 
 static std::map<uint32_t, XlatedShader> g_shaders;
@@ -77,6 +78,40 @@ static void translate_now(uint32_t ctl, XlatedShader& s) {
     if ((g_ok + g_bad) % 100 == 0) host_log("[shader] %u translated, %u failed, %.0f ms spent translating", g_ok, g_bad, g_ms);
 }
 
+// patch 414: a shader is known by what it IS, not where the game put it. The game loads the same shader code at a different memory address in
+// different levels (the lava bubble shader bacd14a0 of one level is byte for byte the shader baccd4a0 of another), and every fix in gpu_vk.cpp is
+// written against one address, so in another level the fix silently did not apply (patch 274's fix and the green spots in the lava).
+// A shader whose code is one of the list below is registered under the address the fixes were written for.
+struct KnownShader { uint64_t hash; uint32_t id; };
+// Only the lava bubble shader is switched on (kApplyOnly). The others are matched and written to the log but NOT changed, so no other level looks different from patch 412;
+// switch one on here when a level shows its fix missing.
+static const uint32_t kApplyOnly[] = {0xbacd14a0u};
+static const KnownShader kKnownShaders[] = {
+    {0x7be9bcb4d04b8cccull, 0x7cc27518u}, {0xd3ccfe43b55a1114ull, 0x8367dd60u}, {0x30c6918da1266dabull, 0x90b034c0u}, {0x2857123634082a7full, 0x90b066b8u},
+    {0x346d02f37de0b8cfull, 0x90b0f800u}, {0xd31a4b9bb9c6a051ull, 0x90b510b0u}, {0xeb83b8668b57be7cull, 0x90b62700u}, {0x6efaa1b33b67273cull, 0x90c0c738u},
+    {0x0b329a85a66dee82ull, 0x90bb98e0u}, {0xd0cdc4c19eff06a1ull, 0x90c02d48u}, {0x7c05921cb1919024ull, 0x90c784f0u}, {0xe96c04e086eb7250ull, 0x90cee770u},
+    {0x4d93c7ec1b26c5d5ull, 0x9b912700u}, {0x6d17d0427d8eef56ull, 0x9b914840u}, {0x23d4d741e1530cd8ull, 0x9b919888u}, {0xe05c02990b8de30eull, 0x9b925460u},
+    {0xf567696a59683dfeull, 0x9c3aea10u}, {0xfb71c969eaa907c0ull, 0x9c3b25b8u}, {0x79c7fa4997e36b07ull, 0xbaccd7a8u}, {0x96c22fffe545f429ull, 0xbacd14a0u},
+};
+static std::map<uint32_t, uint64_t> g_content;      // patch 415: the content fingerprint of every shader the game has handed over, by its registered address
+uint64_t shader_content_hash(uint32_t ctl) { auto it = g_content.find(ctl); return it == g_content.end() ? 0ull : it->second; }
+static uint32_t shader_known_id(uint32_t lo, uint32_t ctl, uint64_t* hout = nullptr) {
+    if (hout) *hout = 0;
+    if (!recomp_readable(lo, 0x1000)) return ctl;
+    const uint32_t size = shader_size(lo);
+    if (size < 0x100) return ctl;
+    const uint32_t n = size - 0x38;                 // up to and including the closing branch, not the slack after it
+    uint64_t h = 0xcbf29ce484222325ull; const uint8_t* b = (const uint8_t*)HP(lo);
+    for (uint32_t i = 0; i < n; i++) { h ^= b[i]; h *= 0x100000001b3ull; }
+    if (hout) *hout = h;
+    for (const KnownShader& k : kKnownShaders) if (k.hash == h) {
+        bool on = false; for (uint32_t a : kApplyOnly) if (a == k.id) on = true;
+        if (k.id != ctl) { static int nlog = 0; if (nlog++ < 80) host_log("shader: patch 414: %08x is the same code as %08x (content %016llx): %s", ctl, k.id, (unsigned long long)h, on ? "registered as that shader, so the fixes written for it apply" : "left as it is (not switched on)"); }
+        return on ? k.id : ctl;
+    }
+    return ctl;
+}
+
 // Called for every program the game builds. This must stay cheap: the game builds hundreds of them while loading.
 static std::map<uint32_t, std::vector<uint32_t>> g_program_shaders;     // by the program object's address (fallback)
 static std::map<uint32_t, std::vector<uint32_t>> g_program_by_id;       // by an id written into the object, so copies of the object still match
@@ -100,9 +135,11 @@ void shader_program_set(Ctx* c) {
           else { bool used = false; for (auto& kv : g_vid) if (kv.first.first == ctl) { used = true; break; }
                  if (used) { id = g_next_vid++; static int nn; if (nn++ < 24) host_log("[shader] patch 313: control address %08x now holds another shader (code at %08x), giving it id %08x", ctl, lo, id); }
                  g_vid[key] = id; g_real_ctl[id] = ctl; g_fp[id] = fp; } }
+        uint64_t chash = 0; id = shader_known_id(lo, id, &chash);      // patch 414: a shader is also known by its content (the lava bubble shader at another address)
+        if (chash) g_content[id] = chash;
         list.push_back(id); g_program_shaders[c->r[0]].push_back(id);
         auto ins = g_shaders.emplace(id, XlatedShader());
-        if (!ins.second) continue;
+        if (!ins.second) { if (!ins.first->second.translated) ins.first->second.code = lo; continue; }
         ins.first->second.code = lo;
         if (g_xlate_all) translate_now(id, ins.first->second);
     }

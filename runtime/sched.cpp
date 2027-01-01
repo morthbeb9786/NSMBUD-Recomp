@@ -49,7 +49,8 @@ static thread_local GThread* t_cur = nullptr;
 static std::mutex g_exit_mu; static std::condition_variable g_exit_cv; static bool g_exit = false;
 
 GThread* sched_current() { return t_cur; }
-void sched_count_call(Ctx* c) { if (t_cur) { t_cur->calls++; t_cur->live = c; } }
+extern volatile int g_quicksave_run; extern volatile uint32_t g_task_watch; void quicksave_poll(Ctx* c); void quicksave_watch(Ctx* c);      // patch 368: imports_fs.cpp
+void sched_count_call(Ctx* c) { if (t_cur) { t_cur->calls++; t_cur->live = c; } if (g_quicksave_run) quicksave_poll(c); if (g_task_watch) quicksave_watch(c); }
 
 static void switch_away(GThread* me, std::unique_lock<std::mutex>& lk) {
     bool reported = false;

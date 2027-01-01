@@ -50,6 +50,10 @@ void host_log_hi(const char* fmt, ...) {
 }
 #include <thread>
 #include <string>
+// patch 368: a loud, clear beep for the keys the person presses and cannot otherwise tell worked (Windows' own MessageBeep is silent on many sound schemes): 1 = picture saved (F12), 2 = quick save done (F5), 3 = quick save failed
+void host_beep(int kind) {
+    std::thread([kind] { if (kind == 1) Beep(1400, 140); else if (kind == 2) { Beep(1000, 110); Beep(1600, 200); } else if (kind == 4) { Beep(800, 90); } else if (kind == 5) { Beep(700, 90); Beep(1100, 90); } else if (kind == 6) { Beep(900, 70); Beep(900, 70); } else { Beep(400, 350); } }).detach();      // patch 391: 4 = a developer key was received (short), 5 = a draw finder started or stopped (two rising notes), 6 = F6 (two short beeps)
+}
 
 static HWND g_hwnd = nullptr;
 static bool g_fullscreen = false;
@@ -274,9 +278,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (wp == VK_ESCAPE) { static int nlog = 0; if (nlog++ < 40) host_log("menu: Esc pressed (picture ready %d)", gfx_active() ? 1 : 0); }
             if (wp == VK_ESCAPE && gfx_active()) { SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))); menu_open(); return 0; }   // patch 279: Esc opens the pause menu
             if (wp == VK_F11) { set_fullscreen(h, !g_fullscreen); return 0; }
-            if (wp == VK_F7) { hid_tilt_set(0, !hid_tilt_get(0)); menu_save_settings(); host_log("F7: tilt platforms now turn %s", hid_tilt_get(0) ? "the other way" : "the normal way"); return 0; }      // patch 337
+            if (wp == VK_F7) { hid_tilt_set(0, !hid_tilt_get(0)); menu_save_settings(); host_beep(4); host_log("F7: tilt platforms now turn %s", hid_tilt_get(0) ? "the other way" : "the normal way"); return 0; }      // patch 337
             if (false && wp == VK_F9) { g_gpu_prefer_preview = !g_gpu_prefer_preview; host_log("F9: showing the scene preview = %d", (int)g_gpu_prefer_preview); return 0; }
-            if (getenv("NSMBUD_DEBUG") && wp == VK_F5) { g_gpu_wrap_alt = (g_gpu_wrap_alt + 1) % 8; g_gpu_trace_req = 1; host_log("F5: wrap mode reading %d (0 = as first guessed, 1 = values 5 and 6 are mirrored repeat, 2 = values 5 and 6 are repeat, 3 = value 7 is repeat, 4 = value 7 is mirrored repeat, 5 = value 7 is clamp to a transparent border, 6 = value 7 is mirror clamp to edge, 7 = value 7 is repeat for samplers that never set a wrap mode and mirror clamp to edge for the rest)", (int)g_gpu_wrap_alt); return 0; }
+            if (wp == VK_F5) { extern void fs_quicksave_snapshot(); fs_quicksave_snapshot(); return 0; }      // patch 358: quick save, research step (the old wrap-mode test on F5 is gone)
             if (false && wp == VK_OEM_3) { extern volatile int g_strip; g_strip = 240; host_log("`: the next 240 frames will each get one line in the log"); return 0; }
             if (false && wp == VK_OEM_2) { extern volatile int g_hold_off; g_hold_off = !g_hold_off; host_log("/: a frame that draws nothing new now %s", g_hold_off ? "shows black like before" : "keeps the last picture"); return 0; }
             if (wp == VK_OEM_1) { extern volatile int g_burst; extern volatile int g_strip; g_burst = 200; g_strip = 240; host_log(";: small pictures of the next 200 frames will be saved, and each frame is logged"); return 0; }
@@ -286,9 +290,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             if (getenv("NSMBUD_DEBUG") && wp == VK_F2) { extern volatile int g_sweep_req; g_sweep_req = 2; host_log("F2: the manual draw finder was asked to start or stop"); return 0; }   // patch 259
             if (getenv("NSMBUD_DEBUG") && (wp == VK_NEXT || wp == VK_PRIOR || wp == VK_END)) { extern volatile int g_sweep_step; g_sweep_step = (wp == VK_NEXT) ? 1 : (wp == VK_PRIOR) ? -1 : 99; return 0; }
             if (getenv("NSMBUD_DEBUG") && wp == VK_F3) { extern volatile int g_sweep_req; g_sweep_req = 1; host_log("F3: the draw finder was asked to start or stop"); return 0; }
-            if (wp == VK_F12) { extern volatile int g_shot_req; g_shot_req = 1; host_log("F12: a picture of the window will be saved to the screenshots folder"); return 0; }
+            if (wp == VK_F12) { extern volatile int g_shot_req; g_shot_req = 1; host_beep(1); host_log("F12: a picture of the window will be saved to the screenshots folder"); return 0; }
             if (wp == VK_F6) { gpu_report_mode_on(); extern volatile int g_atlas_req; g_atlas_req = 1; g_gpu_trace_req = 1; host_log("F6: every draw of the next frame will be listed in the log"); return 0; }
-            if (wp == VK_F8) { hid_tilt_set(1, !hid_tilt_get(1)); menu_save_settings(); host_log("F8: tilt gravity sign is now %s", hid_tilt_get(1) ? "flipped" : "normal"); return 0; }      // patch 337
+            if (wp == VK_F8) { hid_tilt_set(1, !hid_tilt_get(1)); menu_save_settings(); host_beep(4); host_log("F8: tilt gravity sign is now %s", hid_tilt_get(1) ? "flipped" : "normal"); return 0; }      // patch 337
             if (getenv("NSMBUD_DEBUG") && (wp == VK_OEM_4 || wp == VK_OEM_6 || wp == VK_OEM_5)) {   // [ ] \ : draw stepper for finding which draw makes a wrong picture
                 int step = (GetKeyState(VK_SHIFT) & 0x8000) ? 10 : 1, cur = g_gpu_draw_limit;
                 if (wp == VK_OEM_5) cur = -1; else if (cur < 0) cur = 60; else cur += (wp == VK_OEM_6) ? step : -step;

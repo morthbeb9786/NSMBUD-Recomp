@@ -119,6 +119,8 @@ fn offset_table_targets(img: &Image, addr: u32, regs: [u32; 2], lo: u32, hi_limi
     Vec::new()
 }
 
+static FALL_THROUGH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);      // patch 420: how many places flow straight into the next function
+
 fn lift_function(
     f: &functions::Function,
     img: &Image,
@@ -252,11 +254,18 @@ fn lift_function(
             let _ = writeln!(text, "    {line}");
         }
         if !l.ends_flow && !seen.contains_key(&(a + 4)) {
-            let _ = writeln!(
-                text,
-                "    SAVE_REGS(); recomp_unimpl(0x{:08x}, \"ran off the end of the function\");",
-                a + 4
-            );
+            if starts.contains(&(a + 4)) {
+                // patch 420: the code flows straight into the next function (a start the analysis found, or one added to it): carry on there like a tail call
+                let _ = writeln!(text, "    SAVE_REGS(); f_{:08x}(c); return;", a + 4);
+                FALL_THROUGH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                callees.insert(a + 4);
+            } else {
+                let _ = writeln!(
+                    text,
+                    "    SAVE_REGS(); recomp_unimpl(0x{:08x}, \"ran off the end of the function\");",
+                    a + 4
+                );
+            }
         }
     }
     text.push_str("}\n\n");
@@ -489,6 +498,7 @@ fn main() -> Result<()> {
     let f_unimpl = done.iter().filter(|d| d.unimpl > 0).count();
     let f_computed = done.iter().filter(|d| d.computed > 0).count();
     let tables: usize = done.iter().map(|d| d.tables).sum();
+    println!("lift: patch 420: {} places where a function flows straight into the next one now continue there", FALL_THROUGH.load(std::sync::atomic::Ordering::Relaxed));
     let mut rep = String::new();
     let _ = writeln!(rep, "functions lifted:            {}", done.len());
     let _ = writeln!(rep, "instructions reached:        {insns}");

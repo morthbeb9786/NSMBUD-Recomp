@@ -14,7 +14,19 @@ Currently one title: **title ID `0100EA80032EA000`, base game, version 1.0.0**, 
 
 ## Status
 
-Worlds 1 to 7 have been played from start to finish on the test PCs and work as intended. Later worlds are still being worked through. Expect bugs; reports with the log zip are very welcome. See `CHANGELOG.md` for what changed in each release.
+**Version 1.0.0: the whole game has been played from start to finish on the test PCs (every world, the castles, the ending) and works as intended.** Expect the odd bug; reports with the log zip are very welcome. See `CHANGELOG.md` for everything that changed.
+
+## Read this first if you have 0.7.7 or an earlier version installed
+
+**Back up your save, delete the old install and start fresh with 1.0.0. Do not update over the top.**
+
+1. Close the game and the launcher.
+2. Copy the folders **`save`** and **`system_mii`** out of your `NSMBUD` folder to somewhere safe (your Documents, say). If you want to keep your `screenshots`, copy that folder too.
+3. Delete the whole `NSMBUD` folder.
+4. Download **NSMBUD-Setup.zip** from the 1.0.0 release, unzip it and install as described below (your game file and `prod.keys` are needed again).
+5. When the install has finished, close the game if it started, and copy your `save` and `system_mii` folders back into the new `NSMBUD` folder, replacing what is there.
+
+**Why.** The game is translated into C++ on your PC when you install it, with tools that work out where the game's functions start. The tools in 0.7.7 and earlier missed 18 of them. One of those is needed in the boss fight of Bowser's castle (8-43), where the game stopped with `call_guest: no function at 0x600c99a0`. 1.0.0 has the corrected tools, but they only take effect when the game is translated from scratch, so an old install keeps the old, incomplete translation. A fresh install is the only way we have tested to get it right. The old builds also had a **render scale** option (1x to 6x) that broke the picture above 1x (see-through models and dotted outlines in the opening and the ending); it is gone in 1.0.0, and a fresh install leaves no old settings behind.
 
 ## For players
 
@@ -25,22 +37,13 @@ Worlds 1 to 7 have been played from start to finish on the test PCs and work as 
 
 ## Updating
 
-Your saved games and settings are kept, and no game file or `prod.keys` is needed. The update rebuilds the game on your PC (about 10 to 30 minutes).
+From 1.0.0 on, open the launcher. When a newer version is out the big button says **UPDATE**: press it, read the message, press OK. It downloads the update, puts it in place and rebuilds the game on your PC (about 10 to 30 minutes). Your saved games and settings are kept, and no game file or `prod.keys` is needed. Or press "Update file..." and choose an `NSMBUD-Update.zip` you downloaded yourself (leave it zipped).
 
-**From 0.7.0 (this time only).** The 0.7.0 launcher cannot check for updates, so do it by hand once:
-1. Download **NSMBUD-Update.zip** from the latest Releases page and unzip it. Close the game and the launcher.
-2. Open your own `NSMBUD` folder (the one with `Play NSMBUD.exe` inside). Tip: right-click the NSMBUD icon on your desktop and choose "Open file location"; if that shows a folder called `bin`, go up one folder.
-3. Open the `NSMBUD` folder inside the unzipped update, select everything in it (Ctrl+A) and drag it into your own `NSMBUD` folder. When Windows asks, choose **Replace the files in the destination**.
-4. Open **Play NSMBUD.exe**. It says "Update ready": press **UPDATE** and keep the window open until it says "Updated!".
-5. Press **PLAY**. The desktop shortcut now opens the launcher too.
+Coming from 0.7.7 or earlier? Do not use UPDATE: follow "Read this first" above.
 
-(`HOW TO UPDATE.txt` inside the zip says the same.) You can also unzip the full **NSMBUD-Setup.zip** next to your `NSMBUD` folder and press **Update install** in its launcher.
-
-**From 0.7.4 on:** open the launcher. When a newer version is out the big button says **UPDATE**: press it, read the message, press OK. It downloads the update, puts it in place and rebuilds. Or press "Update file..." and choose an `NSMBUD-Update.zip` you downloaded yourself (leave it zipped).
-
-In the game: **Esc** (or the **View / -** button on a pad) opens the menu: volume, options, restart, exit. **F11** fullscreen, **F12** screenshot (saved in the `screenshots` folder inside your NSMBUD game folder), **F10** exit.
+In the game: **Esc** (or the **View / -** button on a pad) opens the menu: volume, options, restart, exit. **F5** quick save (on the world map: press it at any time to save your map progress; one slot, pressing it again overwrites it; the copy it replaces is kept in the `quicksave` folder), **F11** fullscreen, **F12** screenshot (saved in the `screenshots` folder inside your NSMBUD game folder), **F10** exit.
 Tilt platforms (the lift in *Boarding the Airship*): a PlayStation 4 / 5 or Switch Pro pad tilts them with its gyro (turn the pad like a steering wheel; keep it still for a second after plugging it in); on any pad the left trigger (**LT**) tilts left and the right trigger (**RT**) tilts right (the right stick works too; the triggers do nothing else in the game), and on the keyboard the **,** and **.** keys (or 1 / 3) do. **F7** turns the other way, **F8** flips the gravity sign if a platform sits tilted while you are level (both are saved).
-Options: fullscreen, resolution, render scale (1x to 6x, a bigger picture drawn inside the game), anti-aliasing, upscaler (plain stretch, sharp, or AMD FSR 1.0, the default), FSR sharpness, and the button pictures (Auto shows Xbox or PlayStation buttons to match the pad you use; or pick Xbox, PlayStation or the game's own Switch pictures). Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
+Options: fullscreen, resolution, anti-aliasing, upscaler (plain stretch, sharp, or AMD FSR 1.0, the default), FSR sharpness, and the button pictures (Auto shows Xbox or PlayStation buttons to match the pad you use; or pick Xbox, PlayStation or the game's own Switch pictures). Everything is kept in one folder, `NSMBUD`: the game, `save`, `system_mii`, `tools`, `logs`.
 
 If something breaks, run `Collect-Report.bat` in that folder and send the zip it makes.
 

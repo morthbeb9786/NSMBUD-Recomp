@@ -1,4 +1,7 @@
 // nn::fs (rom: and save: mounts mapped onto host folders) and the small nn::util helpers.
+#include <cstring>
+#include <set>
+#include "ptcl_patch.h"
 #include "host.h"
 #include <filesystem>
 #include <unordered_map>
@@ -6,11 +9,77 @@
 #include <algorithm>
 namespace fs = std::filesystem;
 
-struct FileRec { FILE* f = nullptr; };
+struct FileRec { FILE* f = nullptr; std::string gp; bool inMem = false; std::vector<uint8_t> mem; };      // patch 401: inMem = the file is served from memory (Static.Nin_NX_NVN.szs with Mario's fireball in Bowser's place)      // patch 358: gp = the game's path, so a write to the save file can be told from the rest
 struct DirRec { std::vector<fs::directory_entry> ents; size_t pos = 0; };
 static std::unordered_map<uint32_t, FileRec*> g_files;
 static std::unordered_map<uint32_t, DirRec*> g_dirs;
 static uint32_t g_next_handle = 0x100;
+#include <mutex>
+static std::vector<std::string> g_course_hist;      // patch 358: the last level files the game opened, newest last
+static uint32_t g_save_writes = 0;
+void host_beep(int kind);      // patch 369: display.cpp
+struct JobCall { bool known = false; uint32_t r[4] = {0, 0, 0, 0}; };
+static JobCall g_job[8];      // patch 369: the arguments of the game's save-file job (function 60826bf4) by operation (r2): 1 = read the file, 2 = write it, as the game itself called them
+volatile int g_quicksave_run = 0;
+static uint32_t g_save_img = 0, g_save_img_n = 0;      // patch 369: where the game read the save file to in its own memory (the live copy of the save, if it keeps one), and its size
+extern const char* g_last_import;
+volatile uint32_t g_task_watch = 0;      // the save-file task object, once the game has called its job (patch 369: its state is watched to see when and from where the game asks for a save)
+static void log_stack_chain(Ctx* c, const char* what);
+void quicksave_watch(Ctx* c) {      // patch 369: notes when the game's save task changes (state +0x18), a light log kept for the F5 quick save
+    static uint32_t lst = 0xffffffffu; static int n = 0;
+    const uint8_t* t = (const uint8_t*)HP(g_task_watch); uint32_t st = *(const uint32_t*)(t + 0x18);
+    if (st == lst) return;
+    if (n++ < 24) host_log("fs: patch 369: the save task state (+0x18) %u -> %u", lst, st);
+    lst = st;
+}
+void quicksave_note_start(Ctx* c) {      // patch 369: the game's save start function (6082a20c) is being called by the game itself: from where?
+    static int n = 0; if (n++ >= 30) return; const uint8_t* t = (const uint8_t*)HP(c->r[0]);
+    host_log("fs: patch 369: the game calls its save start function 6082a20c: task %08x, request byte %u, state %u, return address %08x", c->r[0], t[0x30], *(uint32_t*)(t + 0x18), c->r[14]);
+    log_stack_chain(c, "a save start call");
+}
+void quicksave_note_call(Ctx* c) {
+    if (!g_task_watch) { g_task_watch = c->r[0];
+        uint32_t vt = *(uint32_t*)HP(c->r[0]); char b[400]; int k = 0; for (int i = 0; i < 24; i++) k += snprintf(b + k, sizeof b - k, " %08x", *(uint32_t*)HP(vt + 4 * i));
+        host_log("fs: patch 369: the save task's vtable %08x:%s", vt, b);
+        uint32_t o14 = *(uint32_t*)HP(c->r[0] + 0x14); if (o14) { uint32_t vt2 = *(uint32_t*)HP(o14); k = 0; for (int i = 0; i < 16; i++) k += snprintf(b + k, sizeof b - k, " %08x", *(uint32_t*)HP(vt2 + 4 * i)); host_log("fs: patch 369: the object at task+0x14 (%08x) has vtable %08x:%s", o14, vt2, b); } }
+    uint32_t op = c->r[2]; if (op < 8) { g_job[op].known = true; for (int i = 0; i < 4; i++) g_job[op].r[i] = c->r[i]; }
+    static int n = 0; if (n++ < 40) { host_log("fs: patch 369: the game's save-file job 60826bf4 is called: operation %u, r0 %08x r1 %08x r3 %08x (r0 = the task object); the task's first words: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x", op, c->r[0], c->r[1], c->r[3],
+        *(uint32_t*)HP(c->r[0]), *(uint32_t*)HP(c->r[0] + 4), *(uint32_t*)HP(c->r[0] + 8), *(uint32_t*)HP(c->r[0] + 12), *(uint32_t*)HP(c->r[0] + 16), *(uint32_t*)HP(c->r[0] + 20), *(uint32_t*)HP(c->r[0] + 24), *(uint32_t*)HP(c->r[0] + 28), *(uint32_t*)HP(c->r[0] + 32), *(uint32_t*)HP(c->r[0] + 36), *(uint32_t*)HP(c->r[0] + 40), *(uint32_t*)HP(c->r[0] + 44), *(uint32_t*)HP(c->r[0] + 48), *(uint32_t*)HP(c->r[0] + 52)); }
+}
+static volatile int g_f5_wait = 0;      // patch 369: F5 has asked the game to save; the beep and the copy of the file follow when the game commits it
+static void f5_after_commit() {
+    g_f5_wait = 0; std::error_code ec; fs::path sf = fs::path(g_cfg.save_dir) / "rp_savedata.dat";
+    fs::copy_file(sf, fs::path(g_cfg.save_dir).parent_path() / "quicksave" / "f5_01" / "rp_savedata_after_f5.dat", fs::copy_options::overwrite_existing, ec);      // the file as the F5 save left it (the game may save again later)
+    std::ifstream in(sf, std::ios::binary); std::vector<uint8_t> f((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); uint64_t h = 0xcbf29ce484222325ull; for (uint8_t b : f) h = (h ^ b) * 0x100000001b3ull;
+    host_log("F5: the game has saved: the save file is %zu bytes, hash %016llx", f.size(), (unsigned long long)h); if (f.size() == 49780) host_beep(2);
+    { std::ifstream pi(fs::path(g_cfg.save_dir).parent_path() / "quicksave" / "f5_01" / "rp_savedata.dat", std::ios::binary); std::vector<uint8_t> pre((std::istreambuf_iterator<char>(pi)), std::istreambuf_iterator<char>());
+      std::string d; size_t nd = 0; for (size_t i = 0; i < pre.size() && i < f.size(); i++) if (pre[i] != f[i]) { nd++; if (d.size() < 700) { char t[32]; snprintf(t, sizeof t, "%zx:%02x>%02x ", i, pre[i], f[i]); d += t; } }
+      host_log("F5: compared with the file before F5 (%zu bytes): %zu bytes changed: %s", pre.size(), nd, d.c_str()); }
+}
+void quicksave_poll(Ctx* c) {      // runs on whichever game thread makes the next system call after F5
+    if (!g_quicksave_run) return; g_quicksave_run = 0;
+    // The game saves like this (found in the patch 368 log): the "Yes" of its save prompt calls 601a1cfc, which picks the current profile (slot) and calls 60829578. That function copies the play state (lives, coins,
+    // level clears, map position) into the game's copy of the save, adds the counters, makes the checksum, sets the save task's state (+0x18) to 2 and asks the worker thread to write the file. F5 does exactly that call.
+    if (!g_task_watch) { host_log("F5: the game has not set up its save task yet, nothing to do"); return; }
+    uint8_t* task = (uint8_t*)HP(g_task_watch); uint32_t st = *(uint32_t*)(task + 0x18);
+    if (st != 0) { host_log("F5: the game is saving already (task state %u), so it is not asked again", st); return; }
+    g_f5_wait = 1;
+    Ctx tmp = *c; tmp.r[13] = (c->r[13] - 0x400) & ~7u;
+    call_guest(&tmp, 0x601a1cfcu);
+    host_log("F5: the game's own save function returned; the task state is now %u", *(uint32_t*)(task + 0x18));
+}
+static void log_stack_chain(Ctx* c, const char* what) {      // patch 369: the return addresses found on the game's stack = who called whom up to this point
+    uint32_t sp = c->r[13]; char line[900]; int k = 0, n = 0; k += snprintf(line, sizeof line, "fs: call chain at %s (sp %08x):", what, sp);
+    for (uint32_t a = sp; a < sp + 0x1800 && n < 44 && k < 820; a += 4) { uint32_t v = *(uint32_t*)HP(a); if (v >= 0x60000000u && v < 0x61000000u && !(v & 3)) { k += snprintf(line + k, sizeof line - k, " %08x", v); n++; } }
+    host_log("%s", line);
+}
+// patch 358 (research for the quick save): F5 copies the save folder to quicksave/f5_01 next to it (one slot, replaced each time) and logs the level files opened last, so the save file can be compared with what the game was doing
+void fs_quicksave_snapshot() {      // F5: the save folder as it was just before this save is kept in quicksave/f5_01 (one copy, replaced each time, so a bad save can be put back), then the game is asked to save
+    std::error_code ec; fs::path sd(g_cfg.save_dir); fs::path dst = sd.parent_path() / "quicksave" / "f5_01";
+    fs::remove_all(dst, ec); fs::create_directories(dst, ec); fs::copy(sd, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    host_log("F5: quick save: the save folder as it was is kept in %s (%s); the game has written the save %u times so far", dst.string().c_str(), ec ? ec.message().c_str() : "ok", g_save_writes);
+    g_quicksave_run = 1;
+}
 static std::unordered_map<std::string, std::string> g_mounts;     // "rom" -> host folder
 
 // "rom:/a/b" -> host path; returns false if the mount is unknown
@@ -42,7 +111,7 @@ IMPORT("nn::fs::MountSaveData(char const*, nn::account::Uid const&)") {
     std::error_code ec; fs::create_directories(g_cfg.save_dir, ec); g_mounts[GS(c->r[0])] = g_cfg.save_dir; RET(c, 0);
 }
 IMPORT("nn::fs::Unmount(char const*)") { g_mounts.erase(GS(c->r[0])); }
-IMPORT("nn::fs::CommitSaveData(char const*)") { RET(c, 0); }
+IMPORT("nn::fs::CommitSaveData(char const*)") { if (g_f5_wait) f5_after_commit(); static int nc; if (nc++ < 80) host_log("fs: CommitSaveData called from %08x", c->r[14]); if (nc <= 4) log_stack_chain(c, "CommitSaveData"); RET(c, 0); }      // patch 358: logged
 
 IMPORT("nn::fs::GetEntryType(nn::fs::DirectoryEntryType*, char const*)") {
     std::string p; if (!host_path(GS(c->r[1]), p)) { RET(c, RESULT_FS_PATH_NOT_FOUND); return; }
@@ -57,16 +126,40 @@ IMPORT("nn::fs::OpenFile(nn::fs::FileHandle*, char const*, int)") {
     FILE* f = fopen(p.c_str(), (mode & 2) ? "r+b" : "rb");
     if (!f) { if (g_log_level >= 1) host_log("fs: OpenFile '%s' not found", gp.c_str()); RET(c, RESULT_FS_PATH_NOT_FOUND); return; }
     { static int opened = 0; if (++opened <= 400) host_log("fs: open '%s'", gp.c_str()); }   // see what the game loads
-    FileRec* r = new FileRec(); r->f = f; uint32_t h = g_next_handle++; g_files[h] = r; WR32(c->r[0], h); RET(c, 0);
+    if (gp.find("/Course/") != std::string::npos && gp.size() > 5 && gp.compare(gp.size() - 5, 5, ".sarc") == 0) {      // patch 358: the level the game is loading (the F5 quick save notes it)
+        static std::mutex mu; std::lock_guard<std::mutex> lk(mu); g_course_hist.push_back(gp); if (g_course_hist.size() > 16) g_course_hist.erase(g_course_hist.begin());
+        static int nc = 0; if (nc++ < 200) host_log("fs: level file '%s' opened", gp.c_str());
+    }
+    FileRec* r = new FileRec(); r->f = f; r->gp = gp;
+    if (!(mode & 2) && gp.size() > 28 && gp.compare(gp.size() - 28, 28, "Effect/Static.Nin_NX_NVN.szs") == 0) {      // patch 401: Bowser's fireballs are Mario's fireball (see ptcl_patch.h)
+        std::vector<uint8_t> in; { fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); if (n > 0) { in.resize((size_t)n); if (fread(in.data(), 1, in.size(), f) != in.size()) in.clear(); } }
+        static std::vector<uint8_t> done; static std::string doneLog; static std::mutex pm; std::lock_guard<std::mutex> pk(pm);      // the patched file is made once and kept
+        std::vector<uint8_t> out; std::string log;
+        if (!done.empty()) { out = done; log = doneLog; }
+        else if (!in.empty() && ptclpatch::patch_static_szs(in, out, log)) { done = out; doneLog = log; }
+        else out.clear();
+        if (!out.empty()) { fclose(f); r->f = nullptr; r->inMem = true; r->mem.swap(out); host_log("fs: patch 401: %s: %s%zu bytes served instead of %zu", gp.c_str(), log.c_str(), r->mem.size(), in.size()); }
+        else host_log("fs: patch 401: %s left as it is (%s)", gp.c_str(), in.empty() ? "cannot read it" : log.c_str());
+    }
+    if (!(mode & 2) && gp.size() > 17 && gp.compare(gp.size() - 17, 17, "Effect/Eset.param") == 0) {      // patch 402: Bowser's fireballs drawn bigger
+        std::vector<uint8_t> in; { fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); if (n > 0) { in.resize((size_t)n); if (fread(in.data(), 1, in.size(), f) != in.size()) in.clear(); } }
+        std::string log; if (!in.empty() && ptclpatch::enlarge_eset_param(in, 1.8f, log) > 0) { fclose(f); r->f = nullptr; r->inMem = true; r->mem.swap(in); host_log("fs: patch 402: %s: %s", gp.c_str(), log.c_str()); }
+        else host_log("fs: patch 402: %s left as it is (%s)", gp.c_str(), in.empty() ? "cannot read it" : log.c_str());
+    }
+    uint32_t h = g_next_handle++; g_files[h] = r; WR32(c->r[0], h); RET(c, 0);
 }
-IMPORT("nn::fs::CloseFile(nn::fs::FileHandle)") { auto it = g_files.find(c->r[0]); if (it != g_files.end()) { fclose(it->second->f); delete it->second; g_files.erase(it); } }
+IMPORT("nn::fs::CloseFile(nn::fs::FileHandle)") { auto it = g_files.find(c->r[0]); if (it != g_files.end()) { if (it->second->f) fclose(it->second->f); delete it->second; g_files.erase(it); } }
 IMPORT("nn::fs::GetFileSize(long long*, nn::fs::FileHandle)") {
     uint32_t out = c->r[0]; auto it = g_files.find(c->r[1]); if (it == g_files.end()) { RET(c, 1); return; }
+    if (it->second->inMem) { WR64(out, (uint64_t)it->second->mem.size()); RET(c, 0); return; }
     FILE* f = it->second->f; long cur = ftell(f); fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, cur, SEEK_SET); WR64(out, (uint64_t)sz); RET(c, 0);
 }
 static uint32_t do_read(uint32_t h, int64_t off, uint32_t buf, uint32_t n, uint32_t* got) {
     auto it = g_files.find(h); if (it == g_files.end()) return 1;
-    FILE* f = it->second->f; fseek(f, (long)off, SEEK_SET); size_t r = fread(HP(buf), 1, n, f); if (got) *got = (uint32_t)r;
+    size_t r;
+    if (it->second->inMem) { const auto& m = it->second->mem; r = (off < 0 || (size_t)off >= m.size()) ? 0 : std::min<size_t>(n, m.size() - (size_t)off); if (r) memcpy(HP(buf), m.data() + off, r); if (got) *got = (uint32_t)r; }
+    else { FILE* f = it->second->f; fseek(f, (long)off, SEEK_SET); r = fread(HP(buf), 1, n, f); if (got) *got = (uint32_t)r; }
+    if (it->second->gp.compare(0, 5, "save:") == 0 && n >= 40000 && off == 0) { g_save_img = buf; g_save_img_n = n; host_log("fs: patch 369: the game read the save file (%u bytes) into its memory at %08x", n, buf); }
     if (trace_on()) host_log("[trace] ReadFile h=%u off=%lld -> buf %08x..%08x (n=%u, got=%zu) lr=%08x", h, (long long)off, buf, buf + n, n, r, 0u);
     return 0;
 }
@@ -83,11 +176,14 @@ IMPORT("nn::fs::ReadFile(unsigned int*, nn::fs::FileHandle, long long, void*, un
     uint32_t r = do_read(h, off, b, n, &got); WR32(outp, got); RET(c, r);
 }
 IMPORT("nn::fs::WriteFile(nn::fs::FileHandle, long long, void const*, unsigned int, nn::fs::WriteOption const&)") {
+    const uint32_t callerLr = c->r[14];      // patch 358: who asked for this write (the game's save routine)
     Args a(c); uint32_t h = a.u32(); int64_t off = a.i64(); uint32_t b = a.u32(), n = a.u32();
     auto it = g_files.find(h); if (it == g_files.end()) { RET(c, 1); return; }
+    if (it->second->inMem) { RET(c, 1); return; }
     FILE* f = it->second->f; fseek(f, (long)off, SEEK_SET); fwrite(HP(b), 1, n, f); RET(c, 0);
+    if (it->second->gp.compare(0, 5, "save:") == 0) { static int nw = 0; if (nw < 6) log_stack_chain(c, "a save write"); { static uint32_t same = 0; if (n >= 40000) { host_log("fs: patch 369: save write buffer %08x (%u bytes), the read-in copy was at %08x", b, n, g_save_img); same = b; } } g_save_writes++; if (nw++ < 80) host_log("fs: save write '%s' offset %lld, %u bytes (write %u, called from %08x, level file %s)", it->second->gp.c_str(), (long long)off, n, g_save_writes, callerLr, g_course_hist.empty() ? "none" : g_course_hist.back().c_str()); }      // patch 358
 }
-IMPORT("nn::fs::FlushFile(nn::fs::FileHandle)") { auto it = g_files.find(c->r[0]); if (it != g_files.end()) fflush(it->second->f); RET(c, 0); }
+IMPORT("nn::fs::FlushFile(nn::fs::FileHandle)") { auto it = g_files.find(c->r[0]); if (it != g_files.end() && it->second->f) fflush(it->second->f); RET(c, 0); }
 IMPORT("nn::fs::SetFileSize(nn::fs::FileHandle, long long)") { RET(c, 0); }
 IMPORT("nn::fs::CreateFile(char const*, long long)") {
     Args a(c); std::string p; if (!host_path(GS(a.u32()), p)) { RET(c, RESULT_FS_PATH_NOT_FOUND); return; }

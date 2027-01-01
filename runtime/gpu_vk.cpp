@@ -63,6 +63,7 @@ struct Img {
     std::vector<std::pair<uint32_t, VkImageView>> swzViews;   // extra views that read the channels swapped around (the game's swizzles)
     bool mipDirty = true;                                     // patch 306: a render-scale picture was drawn into since its smaller levels were last made
     uint32_t gw = 0, gh = 0, k = 1;                           // patch 305: the size the game asked for (gw x gh); the picture really is w x h = that times k (the Render scale)
+    uint32_t tintU = 0;                                       // patch 355: a cluster letter mask whose colour is written into the pixel shader's own constants (0xRRGGBB), 0 = the game's colour
     uint32_t tint = 0;                                        // patch 303: a key picture whose white symbol is drawn in this 0xRRGGBB colour (blend constant), 0 = none
 };
 struct Slot {
@@ -266,7 +267,7 @@ void image_barrier(VkCommandBuffer cb, Img& im, VkImageLayout to, VkPipelineStag
 uint32_t g_rk = 0;
 uint32_t render_k() {
     if (g_rk) return g_rk;
-    const int wanted = upscale_render_scale(); int k = wanted; const char* why = "";
+    const int wanted = 1; int k = wanted; const char* why = "";      // patch 419: render scale is switched off (above 1x the picture broke); the game always draws at its own size
     VkPhysicalDeviceProperties pr; vkGetPhysicalDeviceProperties(C->phys, &pr);
     uint64_t heap = 0; for (uint32_t i = 0; i < C->mem.memoryHeapCount; i++) if ((C->mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && C->mem.memoryHeaps[i].size > heap) heap = C->mem.memoryHeaps[i].size;
     static const int steps[5] = {6, 4, 3, 2, 1};
@@ -476,6 +477,7 @@ void end_rendering();
 bool write_png_half(const char* path, const uint8_t* rgba, uint32_t w, uint32_t h); void zip_screenshots();
 struct FileTex { bool rgba = false; bool btnArr = false; int btnPrev = -1; uint32_t btnEpoch = 0; uint32_t key = 0; bool hadBad = false; uint32_t zlogs = 0; uint64_t zFrame = 0; Img im; uint32_t sum = 0; uint64_t fsum = 0, checked = 0, born = 0; uint32_t addr = 0, w = 0, h = 0, fmtN = 0, bytes = 0, bh = 1, layers = 1, layerBytes = 0; VkFormat vk = VK_FORMAT_UNDEFINED; bool ok = false, bad = false, arr = false; };
 std::map<uint32_t, FileTex> g_filetex;
+uint32_t g_clu_key[4] = {0, 0, 0, 0};      // patch 355: the picture keys of the button cluster letters A, B, Y, X, found by fingerprint when they are made
 std::map<uint32_t, uint32_t> g_ft_bad_fmt;
 uint64_t g_ft_made = 0, g_ft_bytes = 0, g_ft_redone = 0, g_ft_failed = 0, g_ft_nomem = 0;
 struct TexFmt { VkFormat vk; uint32_t bw, bh, bytes; bool astc = false; };   // astc: decoded on the CPU into RGBA8 (desktop cards cannot read ASTC)      // block size in pixels (1x1 when not compressed) and bytes in a block
@@ -704,8 +706,31 @@ static void dump_font_atlases() {
     }
     if (made) zip_screenshots();
 }
+// patch 355: the PlayStation symbols for the button cluster: 45 x 45 one-channel masks drawn here (outlines, white on black), 4 x 4 samples a pixel for smooth edges.
+// role 0 = the game's A (right-hand button): circle, 1 = B (bottom): cross, 2 = Y (left): square, 3 = X (top): triangle
+static void cluster_ps_mask(uint8_t* out, int role) {
+    auto tri = [](double x, double y, double sc) {      // inside a triangle (apex up) scaled about its middle
+        const double cx = 0, cy = 2, vx[3] = {0, 17.5, -17.5}, vy[3] = {-18, 12, 12}; double ax[3], ay[3];
+        for (int i = 0; i < 3; i++) { ax[i] = cx + sc * (vx[i] - cx); ay[i] = cy + sc * (vy[i] - cy); }
+        double d[3]; for (int i = 0; i < 3; i++) { int j = (i + 1) % 3; d[i] = (ax[j] - ax[i]) * (y - ay[i]) - (ay[j] - ay[i]) * (x - ax[i]); }
+        return (d[0] >= 0 && d[1] >= 0 && d[2] >= 0) || (d[0] <= 0 && d[1] <= 0 && d[2] <= 0);
+    };
+    for (int py = 0; py < 45; py++) for (int px = 0; px < 45; px++) {
+        int hit = 0;
+        for (int sy = 0; sy < 4; sy++) for (int sx = 0; sx < 4; sx++) {
+            const double x = px + (sx + 0.5) / 4 - 22.5, y = py + (sy + 0.5) / 4 - 22.5; bool in = false;
+            if (role == 0) { double r = std::sqrt(x * x + y * y); in = r <= 17.5 && r >= 12.5; }
+            else if (role == 1) { double d1 = std::fabs(x - y) * 0.70710678, d2 = std::fabs(x + y) * 0.70710678; in = std::min(d1, d2) <= 2.7 && std::max(std::fabs(x), std::fabs(y)) <= 16.0; }
+            else if (role == 2) { double m = std::max(std::fabs(x), std::fabs(y)); in = m <= 16.0 && m >= 11.5; }
+            else { in = tri(x, y, 1.0) && !tri(x, y, 0.60); }
+            hit += in;
+        }
+        out[(size_t)py * 45 + px] = (uint8_t)(hit * 255 / 16);
+    }
+}
 bool upload_file_texture(FileTex& f, bool first) {
     TexFmt tf; if (!tex_format(f.fmtN, &tf)) return false;
+    bool cluU = false;      // patch 355: this picture is a cluster letter (its colour is set in the shader constants, not blended)
     uint32_t keyTint = 0;      // patch 303
     // patch 295: the game's button pictures (A B X Y, L R ZL ZR, + -) are cells of one 1024x1024 BC7 picture.  That one picture is decoded here (btnicons.cpp) so the cells can be
     // painted over with Xbox / PlayStation ones, and handed to Vulkan as plain RGBA8.  The choice is made when the texture is first made and kept (the image's format cannot change later):
@@ -814,6 +839,17 @@ bool upload_file_texture(FileTex& f, bool first) {
             if (!mont.empty() && nimg < 4) { nimg++; char nm[96]; snprintf(nm, sizeof nm, "screenshots/atlas_%08x_layers0to%u.png", f.addr, shown - 1); write_png_half(nm, mont.data(), cols * 1024, rows * 1024); zip_screenshots(); }
         }
     }
+    if (f.fmtN == 1 && f.w == 45 && f.h == 45 && f.layers == 1 && !tf.astc && !rgba) {      // patch 355: the four letter masks (A B Y X, 45 x 45, one channel) of the X / Y / A / B button cluster on the world map menus are found by a fingerprint
+        uint64_t hh = 0xcbf29ce484222325ull; for (size_t i = 0; i < (size_t)45 * 45; i++) hh = (hh ^ p[i]) * 0x100000001b3ull;
+        static const uint64_t kLetter[4] = {0xe304a716f298e88dull, 0x71c02f14e36cf4d6ull, 0x927c8b8b214c38caull, 0x606c933364b54721ull};      // A, B, Y, X
+        for (int r = 0; r < 4; r++) if (hh == kLetter[r]) {
+            cluU = true; g_clu_key[r] = f.key; f.btnArr = true; btnEp = btn_epoch();      // the letters are remade when the Buttons option or the pad changes
+            { static const int pos[4] = {0, 1, 3, 2};      // where the game draws each mask: A right (0), B bottom (1), Y left (3), X top (2)
+              keyTint = btn_key_tint(1 + pos[r]); }      // the colour of the pad's button at that place, as for the round buttons in the text (0 when the game's own pictures are shown); it is the draw's own mask that carries it, so it stays right when the letters are exchanged
+            if (btn_shown() == 2) cluster_ps_mask(p, r);      // PlayStation: A (right) becomes the circle, B (bottom) the cross, Y (left) the square, X (top) the triangle
+            static int nl = 0; if (nl++ < 12) host_log("gpu: patch 355: the button cluster letter %c is picture %08x (showing %d: 0 game, 1 Xbox, 2 PlayStation)", "ABYX"[r], f.key, btn_shown());
+        }
+    }
     if ((first || g_force_dump) && !tf.astc && !rgba) tex_dump(f, tf, p);
     end_rendering();
     VkCommandBuffer cb = gfx_frame_cb();
@@ -837,7 +873,7 @@ bool upload_file_texture(FileTex& f, bool first) {
     VkBufferImageCopy bc = {}; bc.bufferOffset = off; bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, f.layers}; bc.imageExtent = {f.w, f.h, 1};
     vkCmdCopyBufferToImage(cb, slots[cur].buf, f.im.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bc);
     image_barrier(cb, f.im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    f.im.drawn = true; f.im.isFile = true; f.btnEpoch = btnEp; f.im.tint = keyTint;
+    f.im.drawn = true; f.im.isFile = true; f.btnEpoch = btnEp; f.im.tint = cluU ? 0u : keyTint; f.im.tintU = cluU ? keyTint : 0u;
     return true;
 }
 // The picture for a texture the game made from a file (a key from the texture pool), or null when we cannot show it yet.
@@ -1084,14 +1120,29 @@ Img* feedback_copy(Img& src, uint32_t key) {
 inline uint32_t tex_binding(uint32_t slot) { return slot >= 8 ? (slot - 8) / 2 : slot; }
 uint32_t index_size(uint32_t t) { return t == 0 ? 1 : t == 1 ? 2 : 4; }
 // kept out of draw(): that function is so large that the compiler crashes on it, so as little as possible is written inside it
+// patch 355: the X / Y / A / B cluster at the bottom right of the world map menus is drawn as a picture of two pills plus four letter masks (A right, B bottom, Y left, X top: the Switch layout).
+// With Xbox pictures chosen the letters are exchanged in pairs (A <-> B, X <-> Y), which gives the Xbox layout: Y top, X left, B right, A bottom.
+Img* cluster_letter(Img* si) {
+    if (!si || !si->isFile || si->w != 45 || si->h != 45 || btn_shown() != 1) return si;
+    static const int partner[4] = {1, 0, 3, 2};
+    for (int r = 0; r < 4; r++) if (g_clu_key[r]) { auto it = g_filetex.find(g_clu_key[r]); if (it != g_filetex.end() && &it->second.im == si) { Img* o = get_file_texture(g_clu_key[partner[r]]); return o ? o : si; } }
+    return si;
+}
 __attribute__((noinline)) VkSampler sampler_for(uint32_t packed, bool compare, const Img* si, uint32_t count) {
     // patch 190: the map's path pieces read a thin ramp (8 wide, 64 high, two-channel) that says how far each path has been drawn in; it must not wrap, or the end of a piece reads the start of the ramp and shows a half-drawn band across the path
     if (si && si->isFile && si->w <= 16 && si->h >= 32) { if (!(packed & 0x80000000u)) packed = 0x80000000u | 0x11; packed = (packed & ~0xFFF00u); }      /* patch 321: patch 316 let the 8x128 water crown ramp repeat; its scroll offset then wrapped the top rim onto the black end and the crown's top vanished, so every thin ramp clamps again; patch 195: plain clamp-to-edge, so a revealed path keeps the lit end of the ramp past the edge */      // patch 192: along the ramp, outside it reads as nothing (border), so a piece whose ramp position is past either end stays undrawn instead of showing the end value
+    // patch 376: the world 8 map's reveal pictures come through the game's never-registered sampler slot 0, which repeats here. They are the same kind of thing as the thin ramps above and the fade masks of patches 322 and 349: a piece the game has not revealed yet reads a position outside the picture, and repeating wrapped that onto the visible part, so the curved steps, the rock column, the chain and the path stubs were drawn although the game keeps them hidden. Clamp them.
+    if (si && si->isFile && !(packed & 0x80000000u) && ((si->w == 8 && si->h == 8 && si->fmt == VK_FORMAT_BC4_UNORM_BLOCK) || (si->w == 64 && si->h == 64 && si->fmt == VK_FORMAT_BC5_UNORM_BLOCK))) {
+        packed = 0x80000011u; static int n376; if (n376++ < 4) host_log("gpu: patch 376: a %ux%u reveal picture on the unregistered sampler slot is clamped instead of repeated", si->w, si->h); }
+    // patch 379: the characters' lighting ramp (a 128x32 one-channel picture the game reads to turn "how much a surface faces a light" into a brightness) is read through the game's all-default sampler (wrap 7 7 7, trilinear), which patch 145 reads as repeat for the tiling world pictures. A ramp must not wrap: where a surface faces a light head-on the lookup reaches the ramp's far edge, repeat blended in the dark near end, and every lighting picture got a dark dot (about 4 texels wide) at each light's direction. Any model whose bumps or creases turned through that direction showed black speckles. It clamps like the thin ramps of patch 190.
+    if (si && si->isFile && (packed & 0x80000000u) && si->w == 128 && si->h == 32 && si->fmt == VK_FORMAT_R8_UNORM) {
+        packed = 0x80000015u; static int n379; if (n379++ < 2) host_log("gpu: patch 379: the 128x32 lighting ramp is clamped at its edges instead of repeated (it put a dark dot in every lighting picture, seen as black speckles on the characters)"); }
     bool meshDraw = si && si->isFile && count > 12;
     if (meshDraw && si->w == 64 && si->h == 64 && count <= 300 && (packed >> 8 & 15) == 7 && (packed >> 12 & 15) == 7 && (packed >> 16 & 15) == 1) meshDraw = false;      // patch 222: the emblem on the end-of-level flag (a 64x64 picture on a small model, sampler wrap 7 7 1) must not repeat: it drew the face several times
     if (meshDraw && si->w == 256 && si->h == 64 && (packed >> 8 & 15) == 7 && (packed >> 12 & 15) == 7 && (packed >> 16 & 15) == 1) meshDraw = false;      // patch 262: the thin wisps in the sky are one lens-shaped piece each (256x64 picture, white with a see-through outline); repeating it drew the lens again past its edges as dashed white lines, so it clamps
     if (meshDraw && si->w >= 1024 && (packed & 0xFFFFFu) == 0x17113u) meshDraw = false;      // patch 268: the two big sky cloud layers (wrap repeat across, 7 down): repeating down wrapped each layer's black bottom edge onto its top edge and drew a thin dashed line there, so down it clamps
     if (meshDraw && si->w == 64 && si->h == 64 && (packed & 0xFFFFFu) == 0x17111u) meshDraw = false;      // patch 322: the water crown's fade mask (64x64, wrap repeat across, 7 down): its scroll offset is a whole 1.0 down, so repeating read the mask's opaque top rows over the crown's top and cut it into scallops; down it clamps (the mask's bottom is clear), like the cloud layers
+    if (meshDraw && si->w == 64 && si->h == 64 && (packed & 0xFFFFFu) == 0x77113u) meshDraw = false;      // patch 349: the water spout caps (the three dome pieces on the world 3 water map) read two copies of the 64x64 crown fade mask, scrolled by a per-spout offset, with wrap repeat across and 7 down: the scroll takes the lookup past the bottom edge at the middle of the cap, and repeating wrapped it onto the mask's dark top rows, so the middle was cut out as a blue hole; down it clamps (the mask's bottom is opaque), the same as patch 322 does for the crown
     return get_sampler(packed, compare, si && !si->isFile && si->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32, meshDraw);
 }
 
@@ -1343,6 +1394,8 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
     uint32_t tintRGB = 0;
     for (uint32_t t = 0; t < TEX_BINDINGS; t++) if (fs->sh.tex >> t & 1) { Img* ti = sampled[1][t]; if (ti && ti->tint) tintRGB = ti->tint; }
     for (uint32_t t = 0; t < TEX_BINDINGS; t++) { Img* ti = (fs->sh.tex >> t & 1) ? sampled[1][t] : nullptr; g_pipeTexK[t] = ti && ti->k > 1 ? ti->k : 1u; }      // patch 305
+    uint32_t tintU = 0;      // patch 355: the cluster letters: the game's pixel shader draws colour = picture x scale + bias (scale and bias are the first two vec4 of its uniform block, the game puts the pill's red or blue there), so multiplying the blend by a tint cannot turn red into green; the colour is written into the block's copy instead
+    if (S.fs == 0x8367dd60u) for (uint32_t t = 0; t < TEX_BINDINGS; t++) if (fs->sh.tex >> t & 1) { Img* ti = sampled[1][t]; if (ti && ti->tintU) tintU = ti->tintU; }
     const uint8_t savedSrc = S.blend.srcRGB;
     if (tintRGB && S.blend.enable && S.blend.srcRGB == 5 && S.blend.dstRGB == 6 && S.blend.eqRGB == 1) S.blend.srcRGB = 16; else tintRGB = 0;
     VkPipeline pipe = get_pipeline(vs, fs, quads ? 4 : mode, S.vs, S.fs);
@@ -1414,6 +1467,7 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
                       if (h0 != h1 || h0 != h2) { g_chk_torn++; if (g_chk_lines++ < 80) host_log("gpu: patch 276: TORN uniform copy (stage %d slot %u) at draw %u (trace draw %d, frame %llu): address %08x, %u bytes, shaders %08x %08x - the game was writing it while we read it", stage, slot, g_draw_idx, g_trace_on ? (int)g_trace_n - 1 : -1, (unsigned long long)g_frame_no, u.addr, cb, S.vs, S.fs); }
                       if (g_chk.size() < 20000) g_chk.push_back({(uint32_t)u.addr, cb, g_trace_on ? g_trace_n - 1 : 0xffffffffu, (uint32_t)S.vs, h0, 0}); }
                     b = {sl.buf, off, (sz + 15) & ~15u};
+                    if (stage == 1 && slot == 3 && tintU && sz >= 32) { float* q = (float*)p; for (int c = 0; c < 3; c++) { q[c] = 0.f; q[4 + c] = ((tintU >> (16 - 8 * c)) & 255) / 255.f; } static int nu; if (nu++ < 4) host_log("gpu: patch 355: a cluster letter is drawn in colour %06x (the game's scale %g %g %g %g, bias %g %g %g %g)", tintU, ((float*)(M.base + u.addr))[0], ((float*)(M.base + u.addr))[1], ((float*)(M.base + u.addr))[2], ((float*)(M.base + u.addr))[3], ((float*)(M.base + u.addr))[4], ((float*)(M.base + u.addr))[5], ((float*)(M.base + u.addr))[6], ((float*)(M.base + u.addr))[7]); }
                     if (stage == 1 && S.fs == 0xd223faa8u && wispDraw && sz >= 33 * 16 + 4) {      // patch 266: the sky wisp's pixel shader throws away pixels whose alpha is below the number at 33*16 in this block
                         static const char* ev = getenv("NSMBUD_WISPCUT"); if (!ev) ev = "0"; float was; memcpy(&was, p + 33 * 16, 4);      /* patch 267: 0 is the default: the game's 0.5 cut the soft lens edges away and left the wisps grainy */
                         static int nl = 0; if (nl++ < 6) host_log("gpu: patch 266: sky wisp alpha cut-off in the game's data = %g (block %u bytes, slot %u)%s", was, sz, slot, ev ? " - overridden" : "");
@@ -1432,14 +1486,49 @@ __attribute__((optnone, noinline)) void draw(const GpuCmd& c, bool indexed) {
             wr.push_back(w);
         }
     }
+    // patch 348: the buildings of the world map (the haunted houses, towers) are drawn with a colour picture (BC1), a normal map (BC5) and a mask (BC4) of one size at pixel bindings 8, 10 and 12. Their texture coordinates run well outside 0..1
+    // (-0.4 to 1.4 on the house), so the picture must clamp at its edge, which is what the game registers for the house in worlds 4 and 6 (sampler 80076613). In worlds 5 and 7 the game leaves the house on sampler slot 0, which this runtime never saw registered,
+    // so the default sampler (repeat) was used and the roof and walls read the wrong parts of the picture. Such a draw now gets the clamp sampler too.
+    bool trioMesh = false;
+    { Img* a = sampled[1][8]; Img* b = sampled[1][10]; Img* c = sampled[1][12];
+      trioMesh = a && b && c && a->isFile && b->isFile && c->isFile && (int)a->fmt == 133 && (int)b->fmt == 142 && (int)c->fmt == 139 && a->w == b->w && a->w == c->w && a->h == b->h && a->h == c->h && a->w >= 64; }
+    float uvMax = 0; bool uvTiles = false;      // patch 369: how far the first texture coordinate set of a building mesh reaches (the vertices are read from the game's buffer, at most about 2000 of them)
+    if (trioMesh && count > 12 && S.at[5].fmt == 22) {
+        const uint32_t sb = S.at[5].stream & 15; const GpuStream& sst = S.st[sb]; const Ubo& svb = S.vbuf[sb];
+        if (sst.stride >= 8 && svb.addr && !sst.divisor) {
+            const int64_t nv = gh - gl + 1, stp = nv > 2000 ? nv / 2000 : 1;
+            for (int64_t v = gl; v <= gh; v += stp) {
+                const uint64_t ad = (uint64_t)svb.addr + (uint64_t)v * sst.stride + S.at[5].offset; if (ad + 8 > 0xffffffffull || (svb.size && (uint64_t)v * sst.stride + S.at[5].offset + 8 > svb.size) || !M.readable((uint32_t)ad, 8)) break;
+                float uv[2]; memcpy(uv, M.base + ad, 8);
+                for (int q = 0; q < 2; q++) if (std::isfinite(uv[q]) && std::fabs(uv[q]) < 1e6f) uvMax = std::max(uvMax, std::fabs(uv[q]));
+            }
+            uvTiles = uvMax > 2.0f;
+        }
+    }
     for (int stage = 0; stage < 2; stage++) {            // stage 0 = vertex (set 3), stage 1 = fragment (set 2)
         for (uint32_t t = 0; t < TEX_BINDINGS; t++) if (st2[stage]->sh.tex >> t & 1) {
             bool arr = st2[stage]->sh.texArray >> t & 1;
             Img* si = sampled[stage][t]; if (g_variant == 2 && si && si->drawn && !si->isFile) si = nullptr;
+            if (stage == 1 && si) si = cluster_letter(si);      // patch 355
             if (stage == 1 && S.nrt && S.rt[0].w == 1280 && S.rt[0].h == 720) { g_ph_used++; if (si && si->isFile && si->w == 4 && si->h == 4) g_ph_ph++; }
             if (g_strip && stage == 1 && S.nrt && S.rt[0].w >= 1280) { g_tc_used++; if (!si) g_tc_null++; else if (si->isFile && si->w == 4 && si->h == 4) g_tc_ph++; else if (!si->isFile) g_tc_target[0]++; }
             { uint32_t hh = S.tex[stage][tex_binding(t)]; if (hh && !nvn_pool_sampler(hh >> 20)) { static std::set<uint32_t> miss; static int nm; if (nm < 20 && miss.insert(hh >> 20).second) { nm++; host_log("gpu: sampler slot %u (texture handle %08x) was never registered by the game: the default sampler is used", hh >> 20, hh); } } }
-            ii.push_back({sampler_for(nvn_pool_sampler(S.tex[stage][tex_binding(t)] >> 20), (st2[stage]->sh.texDepth >> t & 1) != 0, si, count), si ? adapted_view(*si, arr, glow_swz(stage, S.texSwz[stage][tex_binding(t)])) : (arr ? dummyViewArr : dummyView2D), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            uint32_t spk = nvn_pool_sampler(S.tex[stage][tex_binding(t)] >> 20);
+            // patch 378: the curved steps beside the castle-door node on the world 8 map are a house-style piece (BC1 + BC5 + BC4 of 64x64, so trioMesh) whose reveal picture (64x64 BC5, binding 14) is read at a position outside the picture while the piece is still hidden. Patch 348 below gave every unregistered picture of such a piece the mirrored sampler, so the reveal picture mirrored and showed the steps; it keeps the unregistered slot so sampler_for (patch 376) clamps it, as for every other reveal piece
+            const bool revealPic = si && si->isFile && ((si->w == 8 && si->h == 8 && si->fmt == VK_FORMAT_BC4_UNORM_BLOCK) || (si->w == 64 && si->h == 64 && si->fmt == VK_FORMAT_BC5_UNORM_BLOCK));
+            if (!spk && stage == 1 && revealPic && count > 12 && trioMesh) { static int n378; if (n378++ < 3) host_log("gpu: patch 378: the reveal picture (%ux%u, binding %u) of a building-style map piece (%u indices) is clamped, not mirrored", si->w, si->h, t, count); }
+            if (!spk && stage == 1 && si && si->isFile && count > 12 && trioMesh && uvTiles && !revealPic) {      // patch 370: the world 8 rock tiles its pictures (texture coordinates run past 2), so it keeps the repeat sampler; only the houses (coordinates within about -0.5 to 1.5) get the clamp of patch 348
+                static int nt2; if (nt2++ < 6) host_log("gpu: patch 370: a map mesh (%u indices, textures %ux%u) tiles its pictures (largest texture coordinate %.2f): it keeps the repeat sampler", count, si->w, si->h, uvMax);
+                if (t == 22) { spk = 0x80000013u; static int nt3; if (nt3++ < 3) host_log("gpu: patch 374: the fog picture (%ux%u, binding 22) of a map mesh is clamped at its edges (patch 373 used wrap word 6, which mirrors)", si->w, si->h); }      // patch 373: the boulders blend toward this picture (black where its alpha is high); above the top edge it must read the clear top row (patch 373 picked a sampler whose wrap word 6 mirrors, which still read the dark part, so it is a true clamp now)
+            } else if (!spk && stage == 1 && si && si->isFile && count > 12 && trioMesh && !revealPic) {      // patch 348: see trioMesh above (patch 378: not for reveal pictures)
+                spk = 0x80076613u;
+                static int nt; if (nt++ < 3) host_log("gpu: patch 348: a building mesh (%u indices, textures %ux%u) has no sampler registered for slot %u: it gets the clamp sampler the game gives the same house in other worlds", count, si->w, si->h, S.tex[stage][tex_binding(t)] >> 20);
+            }
+            // patch 424: the door of Peach's castle on the world 7 map (seen once the game is beaten) came out with red-orange side panels; the game's is dark brown all over. The door is drawn by the castle piece shaders a18cf4f0 / a18cfd38 (2784 indices) from a 128x128 colour picture (a brown strip, red planks and yellow planks side by side) and a 128x128 mask at bindings 8 and 10, both on the unregistered sampler slot 0, which repeats here. Its texture coordinates run from -0.31 to 1.23, so a repeat reads the red planks where an edge read gives the brown strip. These two pictures of this draw are clamped at their edges, like the haunted houses (patch 348). Only this shader pair with a 128x128 picture at binding 8 is touched, so the castle walls, which tile, stay as they are.
+            if (!spk && stage == 1 && (t == 8 || t == 10) && si && si->isFile && si->w == 128 && si->h == 128 && count > 2000 && (uint32_t)S.vs == 0xa18cf4f0u && (uint32_t)S.fs == 0xa18cfd38u) {
+                spk = 0x80076613u; static int n424; if (n424++ < 4) host_log("gpu: patch 424: a castle door piece (%u indices, %ux%u picture at binding %u) on the unregistered sampler slot is clamped at its edges instead of repeated", count, si->w, si->h, t);
+            }
+            ii.push_back({sampler_for(spk, (st2[stage]->sh.texDepth >> t & 1) != 0, si, count), si ? adapted_view(*si, arr, glow_swz(stage, S.texSwz[stage][tex_binding(t)])) : (arr ? dummyViewArr : dummyView2D), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
         }
     }
     size_t ipos = 0;
@@ -1688,7 +1777,7 @@ void gpu_execute(const GpuCmd* cmds, size_t count) {
 namespace {
 // ---- screen grabs: every few seconds the picture in the window (and what it was made from) is saved to logs\screen.png / logs\scene.png ----
 VkBuffer g_grabBuf[2]; VkDeviceMemory g_grabMem[2]; uint8_t* g_grabMap[2]; bool g_grabReady = false;
-const VkDeviceSize GRAB_BYTES = 1920u * 1080u * 4u;
+const VkDeviceSize GRAB_BYTES = 3840u * 2160u * 4u;      // patch 350: was 1920 x 1080, which left every F12 picture undone on a bigger window or a render scale above 1
 bool grab_init() {
     if (g_grabReady) return true;
     for (int i = 0; i < 2; i++) {
@@ -2085,6 +2174,43 @@ void grab_finish() {
 }  // namespace
 
 void gpu_set_crop(int32_t x, int32_t y, uint32_t w, uint32_t h) { g_crop[0] = x; g_crop[1] = y; g_crop[2] = (int32_t)w; g_crop[3] = (int32_t)h; }
+// patch 350: an F12 picture. The picture the game shows is drawn at the render scale (11520 x 6480 at 6x), far more than the grab buffer holds, so
+// F12 never saved anything on a render scale above 1 or a window bigger than 1080p. The part the game shows is now blitted (smoothly scaled) into a
+// picture of at most 3840 x 2160 first, turned the way the window shows it, and that one is copied out.
+Img g_shotImg;
+__attribute__((noinline)) bool shot_copy(VkCommandBuffer cb, Img& shown, bool usePreview, uint32_t& ow, uint32_t& oh) {
+    if (shown.depth || shown.isArray || (shown.fmt != VK_FORMAT_R8G8B8A8_UNORM && shown.fmt != VK_FORMAT_R8G8B8A8_SRGB)) return false;
+    int32_t cx = 0, cy = 0, cw = (int32_t)shown.w, ch = (int32_t)shown.h;
+    if (!usePreview && g_crop[2] > 0 && g_crop[3] > 0) {
+        const int32_t ck = (int32_t)std::max(1u, shown.k);
+        int32_t x0 = std::max(0, g_crop[0] * ck), y0 = std::max(0, g_crop[1] * ck), w0 = std::min(g_crop[2] * ck, (int32_t)shown.w - x0), h0 = std::min(g_crop[3] * ck, (int32_t)shown.h - y0);
+        if (w0 > 0 && h0 > 0) { cx = x0; cy = y0; cw = w0; ch = h0; }
+    }
+    double sc = std::min(1.0, std::min(3840.0 / cw, 2160.0 / ch));
+    ow = std::max(1u, (uint32_t)(cw * sc)); oh = std::max(1u, (uint32_t)(ch * sc));
+    if (!g_shotImg.img || g_shotImg.w != ow || g_shotImg.h != oh || g_shotImg.fmt != shown.fmt) {
+        vkDeviceWaitIdle(C->dev);
+        if (g_shotImg.img) { vkDestroyImage(C->dev, g_shotImg.img, nullptr); vkFreeMemory(C->dev, g_shotImg.mem, nullptr); g_shotImg = Img(); }
+        Img n; n.w = ow; n.h = oh; n.fmt = shown.fmt;
+        VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D; ci.format = n.fmt; ci.extent = {ow, oh, 1}; ci.mipLevels = 1; ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT; ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (vkCreateImage(C->dev, &ci, nullptr, &n.img) != VK_SUCCESS) return false;
+        VkMemoryRequirements rq; vkGetImageMemoryRequirements(C->dev, n.img, &rq);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = rq.size; ai.memoryTypeIndex = find_mem(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (ai.memoryTypeIndex == ~0u || vkAllocateMemory(C->dev, &ai, nullptr, &n.mem) != VK_SUCCESS) { vkDestroyImage(C->dev, n.img, nullptr); return false; }
+        vkBindImageMemory(C->dev, n.img, n.mem, 0);
+        g_shotImg = n;
+    }
+    image_barrier(cb, g_shotImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkImageBlit b = {};
+    b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; b.srcOffsets[0] = {cx, cy, 0}; b.srcOffsets[1] = {cx + cw, cy + ch, 1};
+    b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; const bool flipY = g_gpu_flip_y;
+    b.dstOffsets[0] = {0, flipY ? (int32_t)oh : 0, 0}; b.dstOffsets[1] = {(int32_t)ow, flipY ? 0 : (int32_t)oh, 1};
+    vkCmdBlitImage(cb, shown.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_shotImg.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    image_barrier(cb, g_shotImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    return true;
+}
 bool gpu_record_present(void* commandBuffer, void* dstImage, uint32_t dstW, uint32_t dstH, int32_t x, int32_t y, uint32_t w, uint32_t h) {
     if (!g_ready) return false;
     auto it = g_imgs.find(g_display);
@@ -2130,7 +2256,16 @@ bool gpu_record_present(void* commandBuffer, void* dstImage, uint32_t dstW, uint
             vkCmdCopyImageToBuffer(cb, src.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_grabBuf[slot], 1, &rg);
             g_grab.w[slot] = src.w; g_grab.h[slot] = src.h; g_grab.ok[slot] = true;
         };
-        copy_out(shown, 0);
+        bool shotDone = false;
+        if (wantShot || wantSweep) {      // patch 350; patch 392: the draw finder takes its pictures the same way (it copied the raw window picture, which is too big since the game is drawn at 3840x2160, so every F3 stopped with 'the window picture could not be copied')
+            uint32_t ow = 0, oh = 0;
+            if (shot_copy(cb, shown, usePreview, ow, oh)) {
+                VkBufferImageCopy rg = {}; rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; rg.imageExtent = {ow, oh, 1};
+                vkCmdCopyImageToBuffer(cb, g_shotImg.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_grabBuf[0], 1, &rg);
+                g_grab.w[0] = ow; g_grab.h[0] = oh; g_grab.ok[0] = true; for (int i = 0; i < 4; i++) g_grab.crop[i] = 0; shotDone = true;
+            }
+        }
+        if (!shotDone) copy_out(shown, 0);
         auto sit = g_blit_src ? g_imgs.find(g_blit_src) : g_imgs.end();
         if (!wantShot && !wantSweep && sit != g_imgs.end() && !sit->second.depth && sit->second.drawn && &sit->second != &im) copy_out(sit->second, 1);
         g_grab.pending = true; g_grab.frame = g_frame_no;
